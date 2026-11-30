@@ -138,6 +138,12 @@ public:
     int getNormCount() const { return mNormCount; }
     void setNormCount(int n) { mNormCount = n; }
 
+    /// @brief Pseudo-time step of normalize(), in voxels. The default is the CFL number 0.9 / sqrt(3) of
+    ///        openvdb::tools::LevelSetAdvection. openvdb::tools::LevelSetTracker uses 0.9 with TVD_RK2, which was
+    ///        measured to be unstable off the grid axes; set it only to reproduce that tracker.
+    ValueT getNormStep() const { return mNormStep; }
+    void setNormStep(ValueT voxels) { mNormStep = voxels; }
+
     /// @brief One maintenance cycle of the narrow band, to be called after the active values have moved by less
     ///        than one voxel: dilate, renormalize, and prune the voxels that reach the background.
     void track()
@@ -166,9 +172,7 @@ public:
         if (!mVBM.blockCount()) return;
 
         allocateScratch(scratchCount(math::TVD_RK2));
-        // CFL number 0.9 / sqrt(3), as in openvdb::tools::LevelSetAdvection. This differs from
-        // openvdb::tools::LevelSetTracker, whose 0.9 was measured to be unstable off the grid axes.
-        const ValueT dt = ValueT(0.9) / math::Sqrt(ValueT(3)) * mDx;
+        const ValueT dt = mNormStep * mDx;
         for (int n = 0; n < mNormCount; ++n) {
             eulerStep<0, 1, Phi, Phi, Scratch>(dt); // scratch = phi - dt * L(phi)
             eulerStep<1, 2, Scratch, Phi, Phi>(dt); // phi = (phi + scratch - dt * L(scratch)) / 2
@@ -224,6 +228,7 @@ private:
     math::BiasedGradientScheme      mSpatialScheme{math::HJWENO5_BIAS};
     math::TemporalIntegrationScheme mTemporalScheme{math::TVD_RK2};
     int                             mNormCount{3};
+    ValueT                          mNormStep{ValueT(0.9 / 1.7320508075688772)}; // 0.9 / sqrt(3) voxels, see setNormStep()
 }; // tools::cuda::LevelSetTracker<BuildT, ValueT, ResourceT>
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

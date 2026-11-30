@@ -13,10 +13,11 @@
           - csgUnion, csgIntersection, csgDifference: route B. One topology build, and the invert masks of the
             result derived from those of the inputs at every tree level. The inputs may have a negative background.
           - csgComplement: negates a level set in place.
-          - csgUnionPropagateSign: route A, step 5(a). MergeGrids, PruneGrid, and PropagateSign rerun on the result.
+          - csgUnionPropagateSign, csgIntersectionPropagateSign, csgDifferencePropagateSign: route A, step 5(a).
+            MergeGrids, PruneGrid, and PropagateSign rerun on the result.
           - csgUnionLeafResolved: route A, step 5(c). The invert masks resolved to the leaf level.
-          The last two are comparison baselines for csgUnion on positive backgrounds, and are to be removed once it
-          is settled.
+          The PropagateSign and leaf-resolved functions are comparison baselines on positive backgrounds, and are
+          to be removed once the comparison is settled.
 
     \warning The header file contains cuda device code so be sure
              to only include it in .cu files (or other .cuh files)
@@ -68,10 +69,21 @@ struct LevelSetView
     {
         return levelset::detail::isInverted(*grid, ijk, leafMasks, lowerMasks, upperMasks, rootOrigins, rootOriginCount);
     }
+
+    /// @brief True if @a ijk is inactive in this level set and takes the positive background.
+    __hostdev__ bool isOutside(const nanovdb::Coord& ijk) const
+    {
+        const auto* leaf = grid->tree().root().probeLeaf(ijk);
+        return !(leaf && leaf->isActive(ijk)) && !isInverted(ijk);
+    }
 }; // LevelSetView
 
+enum class Operation { Union, Intersection, Difference };
+
 // One thread per voxel of a leaf of the merged grid: turn on the bit of every active voxel that stays active in
-// the union, i.e. that neither input holds as an inactive voxel with the negative background.
+// the result. A voxel leaves the result where one input alone decides it: for a union where an input holds it as
+// inside (inactive with the negative background), for an intersection where an input holds it as outside (inactive
+// with the positive background), for a difference where input 1 holds it as outside or input 2 as inside.
 template<typename BuildT, typename ValueT>
 struct PointQueryRetainMaskFunctor
 {
@@ -79,6 +91,7 @@ struct PointQueryRetainMaskFunctor
     static constexpr int MinBlocksPerMultiprocessor = 1;
 
     __device__ void operator()(const NanoGrid<BuildT>* mergedGrid,
+                               Operation operation,
                                LevelSetView<BuildT, ValueT> input1,
                                LevelSetView<BuildT, ValueT> input2,
                                nanovdb::Mask<3>* retainMasks) const
@@ -91,38 +104,53 @@ struct PointQueryRetainMaskFunctor
         if (!leaf.isActive(n)) return;
 
         const Coord ijk = leaf.offsetToGlobalCoord(n);
-        if (!input1.isInverted(ijk) && !input2.isInverted(ijk)) mask.setOnAtomic(n);
+        bool dropped;
+        switch (operation) {
+        case Operation::Union:        dropped = input1.isInverted(ijk) || input2.isInverted(ijk); break;
+        case Operation::Intersection: dropped = input1.isOutside(ijk) || input2.isOutside(ijk); break;
+        default:                      dropped = input1.isOutside(ijk) || input2.isInverted(ijk); // Operation::Difference
+        }
+        if (!dropped) mask.setOnAtomic(n);
     }
 }; // PointQueryRetainMaskFunctor
 
-// One thread per voxel of a leaf of the union grid: an active voxel takes the minimum of the values of the inputs
-// in which it is active. An input in which it is inactive holds the positive background there (the retain masks
-// removed the other case), which is above every active value.
+// One thread per voxel of a leaf of the result grid: an active voxel takes min(f1, f2) for a union, max(f1, f2)
+// for an intersection and max(f1, -f2) for a difference, f1 and f2 being the inputs there. An input in which the
+// voxel is inactive holds the background with the one sign the retain masks left possible: positive for a union,
+// negative for an intersection; for a difference negative in input 1 and positive in input 2.
 template<typename BuildT, typename ValueT>
-struct UnionValuesFunctor
+struct PointQueryValuesFunctor
 {
     static constexpr int MaxThreadsPerBlock = NanoLeaf<BuildT>::SIZE;
     static constexpr int MinBlocksPerMultiprocessor = 1;
 
-    __device__ void operator()(const NanoGrid<BuildT>* unionGrid,
+    __device__ void operator()(const NanoGrid<BuildT>* resultGrid,
+                               Operation operation,
                                LevelSetView<BuildT, ValueT> input1,
                                LevelSetView<BuildT, ValueT> input2,
                                ValueT background,
-                               ValueT* unionPhi) const
+                               ValueT* resultPhi) const
     {
-        const auto&    leaf = unionGrid->tree().template getFirstNode<0>()[blockIdx.x];
+        const auto&    leaf = resultGrid->tree().template getFirstNode<0>()[blockIdx.x];
         const uint32_t n    = threadIdx.x;
         if (!leaf.isActive(n)) return;
 
         const Coord ijk = leaf.offsetToGlobalCoord(n);
-        ValueT value = background;
+        ValueT f1 = operation == Operation::Union ? background : -background;
+        ValueT f2 = operation == Operation::Intersection ? -background : background;
         const auto* leaf1 = input1.grid->tree().root().probeLeaf(ijk);
-        if (leaf1 && leaf1->isActive(n)) value = math::Min(value, input1.phi[leaf1->getValue(n)]);
+        if (leaf1 && leaf1->isActive(n)) f1 = input1.phi[leaf1->getValue(n)];
         const auto* leaf2 = input2.grid->tree().root().probeLeaf(ijk);
-        if (leaf2 && leaf2->isActive(n)) value = math::Min(value, input2.phi[leaf2->getValue(n)]);
-        unionPhi[leaf.getValue(n)] = value;
+        if (leaf2 && leaf2->isActive(n)) f2 = input2.phi[leaf2->getValue(n)];
+        ValueT value;
+        switch (operation) {
+        case Operation::Union:        value = math::Min(f1, f2); break;
+        case Operation::Intersection: value = math::Max(f1, f2); break;
+        default:                      value = math::Max(f1, -f2); // Operation::Difference
+        }
+        resultPhi[leaf.getValue(n)] = value;
     }
-}; // UnionValuesFunctor
+}; // PointQueryValuesFunctor
 
 // One thread per leaf of the merged grid: retain the active voxels that are not active in the interior grid, word
 // by word: C_out = (C1 | C2) & ~IN_out, with the merged leaf holding C1 | C2 and the interior leaf IN_out.
@@ -151,8 +179,6 @@ struct LeafResolvedRetainMaskFunctor
 //     stored   an active voxel, or a slot with a child node
 //     inside   inactive, where the input is negative
 //     outside  inactive, where the input is positive
-
-enum class Operation { Union, Intersection, Difference };
 
 /// @brief One input of an operation: a level set and its side at infinity.
 template<typename BuildT, typename ValueT>
@@ -570,37 +596,20 @@ combine(Operation operation,
 
 } // namespace csg::detail
 
-/// @brief Union of two level sets: the level set whose value is the minimum of the two at every point of space.
-/// @details Each level set is a LevelSetTracker::State: a ValueOnIndex grid, the sidecar of its active values and
-///          the invert masks of PropagateSign. The result is built with the existing operators:
-///          1. MergeGrids: the voxels active in either input.
-///          2. Retain masks: of those, the voxels that neither input holds as inactive with the negative background.
-///          3. PruneGrid: the topology of the union.
-///          4. Values: the minimum over the inputs in which the voxel is active.
-///          5. PropagateSign: the invert masks of the union.
-/// @tparam BuildT Grid build type; must be ValueOnIndex.
-/// @tparam ValueT Sidecar element type.
-/// @tparam ResourceT Stream-ordered resource of the result, used for all scratch allocations too.
-/// @param levelSet1, levelSet2 The inputs; not modified.
-/// @param background Positive magnitude that both inputs assign to the voxels outside their bands (slot 0 of their
-///        sidecars).
-/// @param stream Stream all work is ordered on.
-/// @param resource Allocation resource; must outlive the result.
-/// @throw std::runtime_error if neither input has an active voxel, or if PropagateSign rejects the union.
-/// @warning The inputs must share one index space (the same transform) and one positive background, and each must
-///          take the positive background at infinity. The union must meet the preconditions of PropagateSign.
-/// @note The stream is synchronized before returning.
-template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
+namespace csg::detail {
+
+/// @brief The baseline of csgUnionPropagateSign, csgIntersectionPropagateSign and csgDifferencePropagateSign: the
+///        result of @a operation built with the existing operators, its invert masks by rerunning PropagateSign.
+template<typename BuildT, typename ValueT, typename ResourceT>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
-csgUnionPropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
-         const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
-         ValueT background,
-         cudaStream_t stream = 0,
-         ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+combineByPropagateSign(Operation operation,
+                       const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
+                       const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
+                       ValueT background, cudaStream_t stream, ResourceT& resource)
 {
     using GridT   = NanoGrid<BuildT>;
     using StateT  = typename LevelSetTracker<BuildT, ValueT, ResourceT>::State;
-    using ViewT   = csg::detail::LevelSetView<BuildT, ValueT>;
+    using ViewT   = LevelSetView<BuildT, ValueT>;
     using TraitsT = util::cuda::DeviceGridTraits<BuildT>;
     const nanovdb::cuda::ResourceRef<ResourceT> ref(resource);
 
@@ -615,41 +624,108 @@ csgUnionPropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>:
     auto mergedHandle = merger.build();
     const GridT* mergedGrid = mergedHandle.template deviceGrid<BuildT>();
     const uint32_t mergedLeafCount = TraitsT::getTreeData(mergedGrid, stream).mNodeCount[0];
-    if (!mergedLeafCount) throw std::runtime_error("nanovdb::tools::cuda::csgUnionPropagateSign: both level sets are empty");
+    if (!mergedLeafCount) throw std::runtime_error("nanovdb::tools::cuda::csg: both level sets are empty");
 
-    // 2. Of those, the voxels that stay active in the union.
-    csg::detail::BufferT<nanovdb::Mask<3>, ResourceT> retainMasks(stream, ref, mergedLeafCount, nanovdb::cuda::noInit);
-    using RetainOp = csg::detail::PointQueryRetainMaskFunctor<BuildT, ValueT>;
+    // 2. Of those, the voxels that stay active in the result.
+    BufferT<nanovdb::Mask<3>, ResourceT> retainMasks(stream, ref, mergedLeafCount, nanovdb::cuda::noInit);
+    using RetainOp = PointQueryRetainMaskFunctor<BuildT, ValueT>;
     util::cuda::operatorKernel<RetainOp><<<mergedLeafCount, RetainOp::MaxThreadsPerBlock, 0, stream>>>(
-        mergedGrid, input1, input2, retainMasks.data());
+        mergedGrid, operation, input1, input2, retainMasks.data());
     cudaCheckError();
 
-    // 3. The topology of the union.
+    // 3. The topology of the result.
     PruneGrid<BuildT, ResourceT> pruner(mergedGrid, retainMasks.data(), stream, resource);
-    auto unionHandle = pruner.build();
-    const GridT* unionGrid = unionHandle.template deviceGrid<BuildT>();
-    const auto treeData = TraitsT::getTreeData(unionGrid, stream);
+    auto resultHandle = pruner.build();
+    const GridT* resultGrid = resultHandle.template deviceGrid<BuildT>();
+    const auto treeData = TraitsT::getTreeData(resultGrid, stream);
 
     // 4. The values of its active voxels; slot 0 holds the background.
-    csg::detail::BufferT<ValueT, ResourceT> unionPhi(stream, ref, treeData.mVoxelCount + 1, nanovdb::cuda::noInit);
-    cudaCheck(cudaMemcpyAsync(unionPhi.data(), &background, sizeof(ValueT), cudaMemcpyHostToDevice, stream));
+    BufferT<ValueT, ResourceT> resultPhi(stream, ref, treeData.mVoxelCount + 1, nanovdb::cuda::noInit);
+    cudaCheck(cudaMemcpyAsync(resultPhi.data(), &background, sizeof(ValueT), cudaMemcpyHostToDevice, stream));
     if (treeData.mNodeCount[0]) {
-        using ValuesOp = csg::detail::UnionValuesFunctor<BuildT, ValueT>;
+        using ValuesOp = PointQueryValuesFunctor<BuildT, ValueT>;
         util::cuda::operatorKernel<ValuesOp><<<treeData.mNodeCount[0], ValuesOp::MaxThreadsPerBlock, 0, stream>>>(
-            unionGrid, input1, input2, background, unionPhi.data());
+            resultGrid, operation, input1, input2, background, resultPhi.data());
         cudaCheckError();
     }
 
-    // 5. The invert masks of the union.
-    csg::detail::BufferT<nanovdb::Mask<3>, ResourceT> leafMasks(stream, ref, treeData.mNodeCount[0], nanovdb::cuda::noInit);
-    csg::detail::BufferT<nanovdb::Mask<4>, ResourceT> lowerMasks(stream, ref, treeData.mNodeCount[1], nanovdb::cuda::noInit);
-    csg::detail::BufferT<nanovdb::Mask<5>, ResourceT> upperMasks(stream, ref, treeData.mNodeCount[2], nanovdb::cuda::noInit);
-    PropagateSign<BuildT, ValueT, ResourceT> propagator(unionGrid, unionPhi.data(), stream, resource);
+    // 5. The invert masks of the result.
+    BufferT<nanovdb::Mask<3>, ResourceT> leafMasks(stream, ref, treeData.mNodeCount[0], nanovdb::cuda::noInit);
+    BufferT<nanovdb::Mask<4>, ResourceT> lowerMasks(stream, ref, treeData.mNodeCount[1], nanovdb::cuda::noInit);
+    BufferT<nanovdb::Mask<5>, ResourceT> upperMasks(stream, ref, treeData.mNodeCount[2], nanovdb::cuda::noInit);
+    PropagateSign<BuildT, ValueT, ResourceT> propagator(resultGrid, resultPhi.data(), stream, resource);
     auto rootOrigins = propagator.propagate(leafMasks.data(), lowerMasks.data(), upperMasks.data()).first;
 
-    return StateT{std::move(unionHandle), std::move(unionPhi), std::move(leafMasks), std::move(lowerMasks),
+    return StateT{std::move(resultHandle), std::move(resultPhi), std::move(leafMasks), std::move(lowerMasks),
                   std::move(upperMasks), std::move(rootOrigins)};
+} // combineByPropagateSign
+
+} // namespace csg::detail
+
+// csgUnionPropagateSign, csgIntersectionPropagateSign and csgDifferencePropagateSign: the baselines that csgUnion,
+// csgIntersection and csgDifference are compared with. Each level set is a LevelSetTracker::State: a ValueOnIndex
+// grid, the sidecar of its active values and the invert masks of PropagateSign. The result is built with the
+// existing operators:
+//     1. MergeGrids: the voxels active in either input.
+//     2. Retain masks: of those, the voxels that stay active in the result, by a query of each input's side.
+//     3. PruneGrid: the topology of the result.
+//     4. Values: the minimum or the maximum of the two inputs at each active voxel.
+//     5. PropagateSign: the invert masks of the result.
+// The three share these conditions:
+// - The inputs are not modified. They must share one index space (the same transform) and one positive background,
+//   and each must take the positive background at infinity. The result must meet the preconditions of PropagateSign.
+// - std::runtime_error is thrown if neither input has an active voxel, or if PropagateSign rejects the result.
+// - The stream is synchronized before returning.
+
+/// @brief Union of two level sets: the minimum of the two at every point of space.
+/// @tparam BuildT Grid build type; must be ValueOnIndex.
+/// @tparam ValueT Sidecar element type.
+/// @tparam ResourceT Stream-ordered resource of the result, used for all scratch allocations too.
+/// @param levelSet1, levelSet2 The inputs.
+/// @param background Positive magnitude that both inputs assign to the voxels outside their bands (slot 0 of their
+///        sidecars).
+/// @param stream Stream all work is ordered on.
+/// @param resource Allocation resource; must outlive the result.
+template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
+typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
+csgUnionPropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
+                      const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
+                      ValueT background,
+                      cudaStream_t stream = 0,
+                      ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+{
+    return csg::detail::combineByPropagateSign<BuildT, ValueT, ResourceT>(csg::detail::Operation::Union, levelSet1, levelSet2, background,
+                                                                        stream, resource);
 }// csgUnionPropagateSign
+
+/// @brief Intersection of two level sets: the maximum of the two at every point of space.
+/// @param levelSet1, levelSet2, background, stream, resource As for csgUnionPropagateSign.
+template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
+typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
+csgIntersectionPropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
+                             const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
+                             ValueT background,
+                             cudaStream_t stream = 0,
+                             ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+{
+    return csg::detail::combineByPropagateSign<BuildT, ValueT, ResourceT>(csg::detail::Operation::Intersection, levelSet1, levelSet2,
+                                                                        background, stream, resource);
+}// csgIntersectionPropagateSign
+
+/// @brief Difference of two level sets, @a levelSet1 minus @a levelSet2: the maximum of the first and the negation
+///        of the second at every point of space.
+/// @param levelSet1, levelSet2, background, stream, resource As for csgUnionPropagateSign.
+template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
+typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
+csgDifferencePropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
+                           const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
+                           ValueT background,
+                           cudaStream_t stream = 0,
+                           ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+{
+    return csg::detail::combineByPropagateSign<BuildT, ValueT, ResourceT>(csg::detail::Operation::Difference, levelSet1, levelSet2,
+                                                                        background, stream, resource);
+}// csgDifferencePropagateSign
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -725,9 +801,9 @@ csgUnionLeafResolved(const NanoGrid<BuildT>* grid1, const ValueT* phi1, const Na
     csg::detail::BufferT<ValueT, ResourceT> unionPhi(stream, ref, treeData.mVoxelCount + 1, nanovdb::cuda::noInit);
     cudaCheck(cudaMemcpyAsync(unionPhi.data(), &background, sizeof(ValueT), cudaMemcpyHostToDevice, stream));
     if (treeData.mNodeCount[0]) {
-        using ValuesOp = csg::detail::UnionValuesFunctor<BuildT, ValueT>;
+        using ValuesOp = csg::detail::PointQueryValuesFunctor<BuildT, ValueT>;
         util::cuda::operatorKernel<ValuesOp><<<treeData.mNodeCount[0], ValuesOp::MaxThreadsPerBlock, 0, stream>>>(
-            unionGrid, ViewT{grid1, phi1}, ViewT{grid2, phi2}, background, unionPhi.data());
+            unionGrid, csg::detail::Operation::Union, ViewT{grid1, phi1}, ViewT{grid2, phi2}, background, unionPhi.data());
         cudaCheckError();
     }
     cudaCheck(cudaStreamSynchronize(stream));
@@ -806,8 +882,8 @@ csgDifference(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& 
 /// @param levelSet The level set to complement.
 /// @param stream Stream all work is ordered on.
 /// @warning The complement of a bounded solid has a negative background. csgUnion, csgIntersection and
-///          csgDifference accept it; LevelSetTracker, csgUnionPropagateSign and csgUnionLeafResolved expect a
-///          positive one.
+///          csgDifference accept it; LevelSetTracker, the PropagateSign baselines and csgUnionLeafResolved expect
+///          a positive one.
 /// @note The stream is not synchronized.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 void csgComplement(typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet, cudaStream_t stream = 0)

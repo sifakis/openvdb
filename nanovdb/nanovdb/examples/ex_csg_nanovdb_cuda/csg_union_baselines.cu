@@ -7,6 +7,8 @@
 ///        csgUnionPropagateSign (MergeGrids, PruneGrid and PropagateSign rerun on the result; "A-a" below) and
 ///        csgUnionLeafResolved (the invert masks resolved to the leaf level; "A-c" below). csgUnion ("B") must
 ///        be byte-identical to A-a, and all three must match the per-voxel rule from the analytic distances.
+///        csgIntersection and csgDifference must be byte-identical to csgIntersectionPropagateSign and
+///        csgDifferencePropagateSign as well.
 ///
 /// usage: csg_union_baselines
 
@@ -72,6 +74,19 @@ static bool runCase(const char* name, Sphere a, Sphere b, int stride, ResourceT&
                g ? "identical" : "DIFFER", p ? "identical" : "DIFFER", l0 ? "identical" : "DIFFER", l1 ? "identical" : "DIFFER", l2 ? "identical" : "DIFFER");
         okB = g && p && l0 && l1 && l2;
     }
+    // intersection and difference: the same comparison of the operation with its PropagateSign baseline
+    const auto sameStates = [&](const char* operation, const StateT& native, const StateT& baseline) {
+        const HostState hn = download(native), hp = download(baseline);
+        const bool g = same(hn.grid, hp.grid), p = same(hn.phi, hp.phi), l0 = same(hn.leaf, hp.leaf), l1 = same(hn.lower, hp.lower), l2 = same(hn.upper, hp.upper);
+        printf("%-22s   %s vs its PropagateSign baseline: grid bytes %s | phi %s | leaf masks %s | lower masks %s | upper masks %s | active voxels %llu\n", name, operation,
+               g ? "identical" : "DIFFER", p ? "identical" : "DIFFER", l0 ? "identical" : "DIFFER", l1 ? "identical" : "DIFFER", l2 ? "identical" : "DIFFER",
+               (unsigned long long)hp.g()->activeVoxelCount());
+        return g && p && l0 && l1 && l2;
+    };
+    okB &= sameStates("intersection", tools::cuda::csgIntersection<BuildT, float, ResourceT>(s1, s2, 0, res),
+                      tools::cuda::csgIntersectionPropagateSign<BuildT, float, ResourceT>(s1, s2, W, 0, res));
+    okB &= sameStates("difference", tools::cuda::csgDifference<BuildT, float, ResourceT>(s1, s2, 0, res),
+                      tools::cuda::csgDifferencePropagateSign<BuildT, float, ResourceT>(s1, s2, W, 0, res));
     if (timing) {
         timeIt("csgUnionPropagateSign", [&] { auto r = tools::cuda::csgUnionPropagateSign<BuildT, float, ResourceT>(s1, s2, W, 0, res); });
         timeIt("csgUnion", [&] { auto r = tools::cuda::csgUnion<BuildT, float, ResourceT>(s1, s2, 0, res); });

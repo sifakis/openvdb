@@ -35,6 +35,7 @@
 
 #include <cuda/std/algorithm> // cuda::std::binary_search
 
+#include <algorithm> // std::min
 #include <cstddef>   // std::byte
 #include <cstdint>   // uint8_t, uint32_t, uint64_t
 #include <tuple>     // std::tie
@@ -92,7 +93,9 @@ public:
         , mSDF(stream, resource, 0, nanovdb::cuda::noInit)
         , mNearestTriangle(stream, resource, 0, nanovdb::cuda::noInit)
         , mComponentLabels(stream, resource, 0, nanovdb::cuda::noInit)
-        , mNestingDepth(stream, resource, 0, nanovdb::cuda::noInit) {}
+        , mNestingDepth(stream, resource, 0, nanovdb::cuda::noInit)
+        , mWideGridHandle(BufferT<std::byte>(stream, resource, 0, nanovdb::cuda::noInit))
+        , mWideUDF(stream, resource, 0, nanovdb::cuda::noInit) {}
 
     /// @brief Toggle on and off verbose mode
     /// @param level Verbose level: 0=quiet, 1=timing
@@ -107,7 +110,10 @@ public:
         Interior,   ///< classify all barrier voxels as interior
         Heuristic,  ///< use the OpenVDB intersecting-voxel heuristic
         Ball        ///< sign every voxel by ball certification (SignCertifier), which also recomputes the
-                    ///< interior distances; needs a band width SignCertifier accepts
+                    ///< interior distances. SignCertifier takes a band of at most SignCertifier::MaxBandWidth
+                    ///< voxels; of a wider band the voxels within that distance of the mesh are certified, and
+                    ///< those beyond it keep their distance to the mesh, with the sign PropagateSign gives the
+                    ///< space outside the certified band
     };
 
     /// @brief Choose the barrier signing method (default Heuristic).
@@ -134,6 +140,16 @@ public:
         rasterize();
         if (mVerbose==1) mTimer.stop();
 
+        // Ball certification signs a band of at most SignCertifier::MaxBandWidth voxels. Of a wider band the stages
+        // below sign the certified band, the voxels within that distance of the mesh; widenBand() signs the rest.
+        const bool wideBand = mBarrierSigning == BarrierSigning::Ball &&
+                              mBandWidth > SignCertifier<BuildT, ResourceT>::MaxBandWidth;
+        if (wideBand) {
+            if (mVerbose==1) mTimer.start("Narrowing to the certified band");
+            narrowToCertifiedBand();
+            if (mVerbose==1) mTimer.stop();
+        }
+
         if (mVerbose==1) mTimer.start("Partitioning components");
         partitionComponents();
         if (mVerbose==1) mTimer.stop();
@@ -154,6 +170,12 @@ public:
         mComponentLabels.destroy();
         mNestingDepth.destroy();
 
+        if (wideBand) {
+            if (mVerbose==1) mTimer.start("Signing the band beyond the certified band");
+            widenBand();
+            if (mVerbose==1) mTimer.stop();
+        }
+
         cudaCheck(cudaStreamSynchronize(mStream));
         return {std::move(mGridHandle), std::move(mSDF)};
     }
@@ -163,6 +185,11 @@ private:
 
     // Stage 1: rasterize the mesh -> the grid, and the unsigned distance and nearest triangle of each voxel.
     void rasterize();
+
+    // Between stages 1 and 2, for BarrierSigning::Ball with a band wider than SignCertifier::MaxBandWidth: set the
+    // rasterized grid and its UDF aside, and continue with the certified band, their voxels within that distance of
+    // the mesh.
+    void narrowToCertifiedBand();
 
     // Stage 2: split the grid into its components, the connected components of its active voxels.
     void partitionComponents();
@@ -203,6 +230,10 @@ private:
     // Stage 4: with several components, compose their signs by the nesting rule.
     void applyNestingRule();
 
+    // After stage 4, when narrowToCertifiedBand() ran: bring the rasterized grid back with the signed distances of
+    // the certified band, and sign its voxels beyond that band with PropagateSign.
+    void widenBand();
+
     /// @brief Borrowed handle to the injected resource, for the storage allocated after construction.
     nanovdb::cuda::ResourceRef<ResourceT> ref() { return nanovdb::cuda::ResourceRef<ResourceT>(*mResource); }
 
@@ -230,6 +261,10 @@ private:
     ComponentLabelT             mComponentCount{0};
     std::vector<HandleT>        mComponentGrids;  // [c] the voxels of component c, when there are several components
     BufferT<uint32_t>           mNestingDepth;  // [c] the number of other components that enclose component c
+    // BarrierSigning::Ball with a band wider than SignCertifier::MaxBandWidth: the rasterized grid and its UDF, set
+    // aside by narrowToCertifiedBand() while mGridHandle and mSDF hold the certified band, and signed by widenBand().
+    HandleT                     mWideGridHandle;
+    BufferT<std::byte>          mWideUDF;
 
 }; // tools::cuda::MeshToSDF<BuildT, ResourceT>
 
@@ -249,6 +284,67 @@ void MeshToSDF<BuildT, ResourceT>::rasterize()
     if (mBarrierSigning == BarrierSigning::Ball) mNearestTriangle.destroy();
     mTreeData = TraitsT::getTreeData(mGridHandle.template deviceGrid<BuildT>(), mStream);
 } // MeshToSDF<BuildT, ResourceT>::rasterize
+
+//-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+namespace sdf::detail {
+
+// Ball certification of a band wider than SignCertifier::MaxBandWidth.
+
+/// @brief Retain the voxels within @a width (world units) of the mesh.
+template <typename BuildT>
+struct CertifiedBandMaskFunctor
+{
+    // One block per leaf: 8 warps cover its 512 voxels, one warp per 64-bit mask word.
+    static constexpr int MaxThreadsPerBlock         = 256;
+    static constexpr int MinBlocksPerMultiprocessor = 1;
+
+    __device__ void operator()(const NanoGrid<BuildT>* dGrid, const float* dUDF, float width, nanovdb::Mask<3>* dDstLeafMasks)
+    {
+        const int leafID = blockIdx.x, warpID = threadIdx.x >> 5, laneID = threadIdx.x & 31;
+        const auto& leaf = dGrid->tree().template getFirstNode<0>()[leafID];
+        auto selectNear = [&](uint32_t offset) { return leaf.isActive(offset) && dUDF[leaf.getValue(offset)] <= width; };
+
+        // Lane i in warp w tests voxel offsets 64*w + i and 64*w + i + 32, as in BarrierPruneMaskFunctor.
+        const uint32_t offset   = 64 * warpID + laneID;
+        const uint32_t lowHalf  = __ballot_sync(0xFFFFFFFFu, selectNear(offset));
+        const uint32_t highHalf = __ballot_sync(0xFFFFFFFFu, selectNear(offset + 32));
+        if (laneID == 0)
+            dDstLeafMasks[leafID].words()[warpID] = uint64_t(lowHalf) | (uint64_t(highHalf) << 32);
+    }
+};
+
+} // namespace sdf::detail
+
+/// @brief Set the rasterized grid and its UDF aside, and make the grid and the distances of the stages that follow
+///        the certified band: the voxels within SignCertifier::MaxBandWidth voxels of the mesh, with their UDF.
+template <typename BuildT, typename ResourceT>
+void MeshToSDF<BuildT, ResourceT>::narrowToCertifiedBand()
+{
+    const float width = SignCertifier<BuildT, ResourceT>::MaxBandWidth * mVoxelSize;
+    mWideGridHandle = std::move(mGridHandle);
+    mWideUDF        = std::move(mSDF);
+    const auto*  dWideGrid = mWideGridHandle.template deviceGrid<BuildT>();
+    const float* dWideUDF  = reinterpret_cast<const float*>(mWideUDF.data());
+
+    const uint32_t leaves = mTreeData.mNodeCount[0];
+    BufferT<nanovdb::Mask<3>> retainMasks(mStream, this->ref(), leaves, nanovdb::cuda::noInit);
+    using FunctorT = sdf::detail::CertifiedBandMaskFunctor<BuildT>;
+    util::cuda::operatorKernel<FunctorT><<<leaves, FunctorT::MaxThreadsPerBlock, 0, mStream>>>(
+        dWideGrid, dWideUDF, width, retainMasks.data());
+    cudaCheckError();
+
+    PruneGrid<BuildT, ResourceT> pruner(dWideGrid, retainMasks.data(), mStream, *mResource);
+    mGridHandle = pruner.getHandle(BufferT<std::byte>(mStream, this->ref(), 0, nanovdb::cuda::noInit));
+    const auto* dBandGrid = mGridHandle.template deviceGrid<BuildT>();
+    mTreeData = TraitsT::getTreeData(dBandGrid, mStream);
+
+    // The distances of the certified band; slot 0, its background, is its half-width. The source of the copy is
+    // pageable, so the copy has been staged by the time the call returns.
+    mSDF = BufferT<std::byte>(mStream, this->ref(), (mTreeData.mVoxelCount + 1) * sizeof(float), nanovdb::cuda::noInit);
+    cudaCheck(cudaMemcpyAsync(mSDF.data(), &width, sizeof(float), cudaMemcpyHostToDevice, mStream));
+    copySidecar(dWideGrid, dBandGrid, dWideUDF, reinterpret_cast<float*>(mSDF.data()));
+} // MeshToSDF<BuildT, ResourceT>::narrowToCertifiedBand
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -790,7 +886,7 @@ void MeshToSDF<BuildT, ResourceT>::signByBallCertification(const GridT* dCompone
     } // the barrier-free grid and its labels are released here, before the certification
 
     CertifierT certifier(dComponentGrid, dComponentSDF, seedMasks.data(), mStream, *mResource);
-    certifier.setBandWidth(mBandWidth);
+    certifier.setBandWidth(std::min(mBandWidth, CertifierT::MaxBandWidth)); // a wider band: see narrowToCertifiedBand()
     certifier.signDistances(); // writes the signed distances over dComponentSDF
 } // MeshToSDF<BuildT, ResourceT>::signByBallCertification
 
@@ -923,6 +1019,68 @@ void MeshToSDF<BuildT, ResourceT>::applyNestingRule()
         mNestingRule == NestingRule::EvenOdd, reinterpret_cast<float*>(mSDF.data()));
     cudaCheckError();
 } // MeshToSDF<BuildT, ResourceT>::applyNestingRule
+
+//-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+namespace sdf::detail {
+
+/// @brief One thread per voxel of a leaf of the rasterized grid: a voxel of the certified band takes its signed
+///        distance there; a voxel beyond it keeps its distance to the mesh, negated where PropagateSign marks the
+///        point as inside the certified band's level set.
+/// @note A voxel beyond the certified band is farther from the mesh than that band's half-width, so its own ball
+///       holds its face neighbours: it is on the side of the region it lies in, which is what the invert masks tell.
+template <typename BuildT>
+struct WidenBandFunctor
+{
+    static constexpr int MaxThreadsPerBlock         = NanoLeaf<BuildT>::SIZE;
+    static constexpr int MinBlocksPerMultiprocessor = 1;
+
+    __device__ void operator()(const NanoGrid<BuildT>* dWideGrid, const NanoGrid<BuildT>* dBandGrid, const float* dBandSDF,
+                               const nanovdb::Mask<3>* dLeafMasks, const nanovdb::Mask<4>* dLowerMasks,
+                               const nanovdb::Mask<5>* dUpperMasks, const nanovdb::Coord* dRootOrigins,
+                               uint64_t rootOriginCount, float* dWideSDF) const
+    {
+        const auto&    leaf = dWideGrid->tree().template getFirstNode<0>()[blockIdx.x];
+        const uint32_t n    = threadIdx.x;
+        if (!leaf.isActive(n)) return;
+
+        const nanovdb::Coord ijk   = leaf.offsetToGlobalCoord(n);
+        float&               value = dWideSDF[leaf.getValue(n)];
+        const auto* bandLeaf = dBandGrid->tree().root().probeLeaf(ijk);
+        if (bandLeaf && bandLeaf->isActive(n)) value = dBandSDF[bandLeaf->getValue(n)];
+        else if (isInverted(*dBandGrid, ijk, dLeafMasks, dLowerMasks, dUpperMasks, dRootOrigins, rootOriginCount)) value = -value;
+    }
+};
+
+} // namespace sdf::detail
+
+/// @brief Make the result the rasterized grid again: its voxels of the certified band take the signed distances the
+///        stages computed, and the others their distance to the mesh with the sign of the space they lie in, read
+///        from the invert masks of PropagateSign on the certified band.
+template <typename BuildT, typename ResourceT>
+void MeshToSDF<BuildT, ResourceT>::widenBand()
+{
+    const auto*  dBandGrid = mGridHandle.template deviceGrid<BuildT>();
+    const float* dBandSDF  = reinterpret_cast<const float*>(mSDF.data());
+    BufferT<nanovdb::Mask<3>> leafMasks(mStream, this->ref(), mTreeData.mNodeCount[0], nanovdb::cuda::noInit);
+    BufferT<nanovdb::Mask<4>> lowerMasks(mStream, this->ref(), mTreeData.mNodeCount[1], nanovdb::cuda::noInit);
+    BufferT<nanovdb::Mask<5>> upperMasks(mStream, this->ref(), mTreeData.mNodeCount[2], nanovdb::cuda::noInit);
+    const auto rootOrigins = PropagateSign<BuildT, float, ResourceT>(dBandGrid, dBandSDF, mStream, *mResource)
+                                 .propagate(leafMasks.data(), lowerMasks.data(), upperMasks.data()).first;
+
+    const auto* dWideGrid = mWideGridHandle.template deviceGrid<BuildT>();
+    const auto  wideTree  = TraitsT::getTreeData(dWideGrid, mStream);
+    using FunctorT = sdf::detail::WidenBandFunctor<BuildT>;
+    util::cuda::operatorKernel<FunctorT><<<wideTree.mNodeCount[0], FunctorT::MaxThreadsPerBlock, 0, mStream>>>(
+        dWideGrid, dBandGrid, dBandSDF, leafMasks.data(), lowerMasks.data(), upperMasks.data(),
+        rootOrigins.data(), uint64_t(rootOrigins.size()), reinterpret_cast<float*>(mWideUDF.data()));
+    cudaCheckError();
+
+    // The moves free the certified band; the frees are ordered on mStream behind the kernel that reads it.
+    mGridHandle = std::move(mWideGridHandle);
+    mSDF        = std::move(mWideUDF);
+    mTreeData   = wideTree;
+} // MeshToSDF<BuildT, ResourceT>::widenBand
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 

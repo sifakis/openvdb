@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="772" viewBox="0 0 760 772" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>PartitionGrid recursive bisection</title>
+<desc>Per-label voxel counts, their exclusive prefix sum and the first cut, and the resulting split tree; each internal node is one PartitionGridBinary split with selection mask label &lt; pivot.</desc>
+<rect x="0" y="0" width="760" height="772" fill="#ffffff"/>
+<text x="20.0" y="24.0" font-size="15" fill="#1f2328" text-anchor="start" font-weight="600">PartitionGrid: recursive bisection by voxel count (labelCount = 7)</text>
+<text x="20.0" y="52.0" font-size="12.5" fill="#1f2328" text-anchor="start" font-weight="600">(a) Voxels per label</text>
+<text x="20.0" y="67.0" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">counted once, on the device</text>
+<line x1="28.0" y1="196.0" x2="258.0" y2="196.0" stroke="#7d8894" stroke-width="1"/>
+<rect x="34.0" y="124.0" width="24.0" height="72.0" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="46.0" y="119.0" font-size="11" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">12</text>
+<text x="46.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<text x="78.0" y="191.0" font-size="11" fill="#7d8894" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<text x="78.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">1</text>
+<text x="110.0" y="191.0" font-size="11" fill="#7d8894" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<text x="110.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">2</text>
+<text x="142.0" y="191.0" font-size="11" fill="#7d8894" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<text x="142.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">3</text>
+<rect x="162.0" y="172.0" width="24.0" height="24.0" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="174.0" y="167.0" font-size="11" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<text x="174.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<rect x="194.0" y="88.0" width="24.0" height="108.0" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="206.0" y="83.0" font-size="11" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">18</text>
+<text x="206.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">5</text>
+<rect x="226.0" y="160.0" width="24.0" height="36.0" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="238.0" y="155.0" font-size="11" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">6</text>
+<text x="238.0" y="211.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">6</text>
+<text x="142.0" y="226.0" font-size="11" fill="#59636e" text-anchor="middle" font-weight="normal">label</text>
+<path d="M66.0,174.0 L66.0,169.0 L154.0,169.0 L154.0,174.0" fill="none" stroke="#7d8894" stroke-width="1"/>
+<text x="110.0" y="164.0" font-size="10.5" fill="#7d8894" text-anchor="middle" font-weight="normal">empty labels</text>
+<text x="282.0" y="52.0" font-size="12.5" fill="#1f2328" text-anchor="start" font-weight="600">(b) offsets: exclusive prefix sum, and the first cut</text>
+<text x="282.0" y="67.0" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">read back once; offsets[l] = voxels with a label below l</text>
+<line x1="330.0" y1="222.0" x2="688.0" y2="222.0" stroke="#7d8894" stroke-width="1"/>
+<line x1="330.0" y1="222.0" x2="330.0" y2="82.0" stroke="#7d8894" stroke-width="1"/>
+<rect x="330.0" y="182.4" width="50.0" height="39.6" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="355.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 0</text>
+<line x1="380.0" y1="182.4" x2="430.0" y2="182.4" stroke="#9aa6b2" stroke-width="1.2"/>
+<text x="405.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 1</text>
+<line x1="430.0" y1="182.4" x2="480.0" y2="182.4" stroke="#9aa6b2" stroke-width="1.2"/>
+<text x="455.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 2</text>
+<line x1="480.0" y1="182.4" x2="530.0" y2="182.4" stroke="#9aa6b2" stroke-width="1.2"/>
+<text x="505.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 3</text>
+<rect x="530.0" y="169.2" width="50.0" height="13.2" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="555.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 4</text>
+<rect x="580.0" y="109.8" width="50.0" height="59.4" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="605.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 5</text>
+<rect x="630.0" y="90.0" width="50.0" height="19.8" fill="#c8d3df" stroke="#9aa6b2" stroke-width="0.8"/>
+<text x="655.0" y="236.0" font-size="9.5" fill="#7d8894" text-anchor="middle" font-weight="normal">label 6</text>
+<line x1="330.0" y1="156.0" x2="680.0" y2="156.0" stroke="#d4570f" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="324.0" y="160.0" font-size="10.5" fill="#d4570f" text-anchor="end" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">20</text>
+<text x="324.0" y="94.0" font-size="10.5" fill="#59636e" text-anchor="end" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">40</text>
+<text x="324.0" y="226.0" font-size="10.5" fill="#59636e" text-anchor="end" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<circle cx="330.0" cy="222.0" r="2.6" fill="#59636e"/>
+<circle cx="380.0" cy="182.4" r="2.6" fill="#59636e"/>
+<text x="377.0" y="175.4" font-size="10" fill="#59636e" text-anchor="end" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">12</text>
+<circle cx="430.0" cy="182.4" r="2.6" fill="#59636e"/>
+<text x="427.0" y="175.4" font-size="10" fill="#59636e" text-anchor="end" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">12</text>
+<circle cx="480.0" cy="182.4" r="2.6" fill="#59636e"/>
+<text x="477.0" y="175.4" font-size="10" fill="#59636e" text-anchor="end" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">12</text>
+<circle cx="530.0" cy="182.4" r="2.6" fill="#59636e"/>
+<text x="527.0" y="175.4" font-size="10" fill="#59636e" text-anchor="end" font-weight="normal" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">12</text>
+<circle cx="580.0" cy="169.2" r="3.6" fill="#d4570f"/>
+<circle cx="630.0" cy="109.8" r="3.6" fill="#1f2328"/>
+<circle cx="680.0" cy="90.0" r="2.6" fill="#59636e"/>
+<line x1="580.0" y1="169.2" x2="580.0" y2="156.0" stroke="#d4570f" stroke-width="2.2"/>
+<text x="574.0" y="166.6" font-size="10.5" fill="#d4570f" text-anchor="end" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<line x1="630.0" y1="109.8" x2="630.0" y2="156.0" stroke="#1f2328" stroke-width="1.4"/>
+<text x="636.0" y="136.9" font-size="10.5" fill="#1f2328" text-anchor="start" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">14</text>
+<text x="586.0" y="183.2" font-size="10" fill="#d4570f" text-anchor="start" font-weight="600">offsets[5] = 16</text>
+<text x="636.0" y="106.8" font-size="10" fill="#1f2328" text-anchor="start" font-weight="600">offsets[6] = 34</text>
+<text x="336.0" y="151.0" font-size="10.5" fill="#d4570f" text-anchor="start" font-weight="600">half-way</text>
+<text x="282.0" y="256.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">half-way = (offsets[0] + offsets[7]) / 2 = 20. Candidates: the last cut at or below it (5)</text>
+<text x="282.0" y="271.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">and the next one (6). Cut 5 is 4 voxels off, cut 6 is 14: split at 5, the closer.</text>
+<text x="20.0" y="298.0" font-size="12" fill="#59636e" text-anchor="start" font-weight="600">Rules for the labels lo, ..., hi - 1 of one grid</text>
+<text x="20.0" y="314.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">Only the cuts lo + 1, ..., hi - 1 are candidates, so each side keeps at least one label:</text>
+<text x="20.0" y="328.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">if no candidate is above half-way, take the one below; if the one below would be lo, the one above; ties go below.</text>
+<text x="20.0" y="342.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">A range without voxels is cut at its middle label, (lo + hi) / 2, so a run of empty labels is halved.</text>
+<text x="20.0" y="362.0" font-size="12.5" fill="#1f2328" text-anchor="start" font-weight="600">(c) Split tree: 6 splits for 7 labels, depth first</text>
+<text x="20.0" y="377.0" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">each split is one PartitionGridBinary: output 0 holds the labels below the pivot, output 1 the rest</text>
+<path d="M270.0,427.0 L270.0,437.0 L210.0,437.0 L210.0,447.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M196.0,477.0 L196.0,487.0 L62.0,487.0 L62.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M224.0,477.0 L224.0,487.0 L247.0,487.0 L247.0,497.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M233.0,527.0 L233.0,537.0 L210.0,537.0 L210.0,547.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M196.0,577.0 L196.0,587.0 L136.0,587.0 L136.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M224.0,577.0 L224.0,587.0 L247.0,587.0 L247.0,597.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M233.0,627.0 L233.0,637.0 L210.0,637.0 L210.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M261.0,627.0 L261.0,637.0 L284.0,637.0 L284.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M261.0,527.0 L261.0,537.0 L358.0,537.0 L358.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M298.0,427.0 L298.0,437.0 L469.0,437.0 L469.0,447.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M455.0,477.0 L455.0,487.0 L432.0,487.0 L432.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<path d="M483.0,477.0 L483.0,487.0 L506.0,487.0 L506.0,647.0" fill="none" stroke="#9aa6b2" stroke-width="1.2"/>
+<rect x="211.0" y="430.0" width="60.0" height="14.0" fill="#ffffff"/>
+<text x="241.0" y="441.0" font-size="10.5" fill="#2f62a8" text-anchor="middle" font-weight="600">label &lt; 5</text>
+<rect x="352.5" y="430.0" width="60.0" height="14.0" fill="#ffffff"/>
+<text x="382.5" y="441.0" font-size="10.5" fill="#e3832e" text-anchor="middle" font-weight="600">label ≥ 5</text>
+<rect x="230.0" y="397.0" width="108.0" height="30.0" fill="#ffffff" stroke="#59636e" stroke-width="1" rx="3"/>
+<text x="284.0" y="409.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">labels 0, ..., 6</text>
+<text x="284.0" y="422.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">40 voxels, split at 5</text>
+<circle cx="230.0" cy="397.0" r="8" fill="#d4570f"/>
+<text x="230.0" y="400.6" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">1</text>
+<rect x="156.0" y="447.0" width="108.0" height="30.0" fill="#ffffff" stroke="#59636e" stroke-width="1" rx="3"/>
+<text x="210.0" y="459.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">labels 0, ..., 4</text>
+<text x="210.0" y="472.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">16 voxels, split at 1</text>
+<circle cx="156.0" cy="447.0" r="8" fill="#d4570f"/>
+<text x="156.0" y="450.6" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">2</text>
+<rect x="29.0" y="647.0" width="66.0" height="30.0" fill="#dbe6f3" stroke="#2f62a8" stroke-width="1" rx="3"/>
+<text x="62.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 0</text>
+<text x="62.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">12 voxels</text>
+<rect x="193.0" y="497.0" width="108.0" height="30.0" fill="#ffffff" stroke="#59636e" stroke-width="1" rx="3"/>
+<text x="247.0" y="509.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">labels 1, ..., 4</text>
+<text x="247.0" y="522.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">4 voxels, split at 4</text>
+<circle cx="193.0" cy="497.0" r="8" fill="#d4570f"/>
+<text x="193.0" y="500.6" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">3</text>
+<rect x="156.0" y="547.0" width="108.0" height="30.0" fill="#ffffff" stroke="#59636e" stroke-width="1" rx="3"/>
+<text x="210.0" y="559.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">labels 1, 2, 3</text>
+<text x="210.0" y="572.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">0 voxels, split at 2</text>
+<circle cx="156.0" cy="547.0" r="8" fill="#d4570f"/>
+<text x="156.0" y="550.6" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">4</text>
+<rect x="103.0" y="647.0" width="66.0" height="30.0" fill="#ffffff" stroke="#2f62a8" stroke-width="1" rx="3"/>
+<text x="136.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 1</text>
+<text x="136.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">empty grid</text>
+<rect x="193.0" y="597.0" width="108.0" height="30.0" fill="#ffffff" stroke="#d4570f" stroke-width="2.2" rx="3"/>
+<text x="247.0" y="609.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">labels 2, 3</text>
+<text x="247.0" y="622.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">0 voxels, split at 3</text>
+<circle cx="193.0" cy="597.0" r="8" fill="#d4570f"/>
+<text x="193.0" y="600.6" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">5</text>
+<rect x="177.0" y="647.0" width="66.0" height="30.0" fill="#ffffff" stroke="#2f62a8" stroke-width="1" rx="3"/>
+<text x="210.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 2</text>
+<text x="210.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">empty grid</text>
+<rect x="251.0" y="647.0" width="66.0" height="30.0" fill="#ffffff" stroke="#2f62a8" stroke-width="1" rx="3"/>
+<text x="284.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 3</text>
+<text x="284.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">empty grid</text>
+<rect x="325.0" y="647.0" width="66.0" height="30.0" fill="#dbe6f3" stroke="#d4570f" stroke-width="1.6" stroke-dasharray="4 3" rx="3"/>
+<text x="358.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 4</text>
+<text x="358.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">4 voxels</text>
+<rect x="415.0" y="447.0" width="108.0" height="30.0" fill="#ffffff" stroke="#d4570f" stroke-width="1.6" stroke-dasharray="4 3" rx="3"/>
+<text x="469.0" y="459.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">labels 5, 6</text>
+<text x="469.0" y="472.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">24 voxels, split at 6</text>
+<circle cx="415.0" cy="447.0" r="8" fill="#d4570f"/>
+<text x="415.0" y="450.6" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="600">6</text>
+<rect x="399.0" y="647.0" width="66.0" height="30.0" fill="#dbe6f3" stroke="#2f62a8" stroke-width="1" rx="3"/>
+<text x="432.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 5</text>
+<text x="432.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">18 voxels</text>
+<rect x="473.0" y="647.0" width="66.0" height="30.0" fill="#dbe6f3" stroke="#2f62a8" stroke-width="1" rx="3"/>
+<text x="506.0" y="659.0" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600">label 6</text>
+<text x="506.0" y="672.0" font-size="10" fill="#59636e" text-anchor="middle" font-weight="normal">6 voxels</text>
+<text x="344.0" y="416.0" font-size="10.5" fill="#7d8894" text-anchor="start" font-weight="normal">the source (the caller's)</text>
+<text x="29.0" y="693.0" font-size="10.5" fill="#2f62a8" text-anchor="start" font-weight="600">outputs, in label order</text>
+<text x="159.0" y="693.0" font-size="10.5" fill="#59636e" text-anchor="start" font-weight="normal">(appended as the depth-first walk completes each label)</text>
+<text x="574.0" y="402.0" font-size="12" fill="#1f2328" text-anchor="start" font-weight="600">(d) Selection mask of split 2</text>
+<rect x="580.0" y="420.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="588.5" y="432.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">5</text>
+<rect x="597.0" y="420.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="605.5" y="432.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">5</text>
+<rect x="614.0" y="420.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="631.0" y="420.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="580.0" y="437.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="588.5" y="449.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="597.0" y="437.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="605.5" y="449.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">5</text>
+<rect x="614.0" y="437.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="622.5" y="449.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">5</text>
+<rect x="631.0" y="437.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="580.0" y="454.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="588.5" y="466.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="597.0" y="454.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="605.5" y="466.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="614.0" y="454.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="622.5" y="466.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<rect x="631.0" y="454.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="639.5" y="466.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">6</text>
+<rect x="580.0" y="471.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="597.0" y="471.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="605.5" y="483.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="614.0" y="471.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="622.5" y="483.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<rect x="631.0" y="471.0" width="17.0" height="17.0" fill="#c8d3df" stroke="#ffffff" stroke-width="0.8"/>
+<text x="639.5" y="483.5" font-size="10.5" fill="#1f2328" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">6</text>
+<rect x="580.0" y="420.0" width="68.0" height="68.0" fill="none" stroke="#7d8894" stroke-width="0.8"/>
+<text x="656.0" y="432.0" font-size="10.5" fill="#1f2328" text-anchor="start" font-weight="600">source leaf:</text>
+<text x="656.0" y="445.0" font-size="10.5" fill="#59636e" text-anchor="start" font-weight="normal">label of each</text>
+<text x="656.0" y="458.0" font-size="10.5" fill="#59636e" text-anchor="start" font-weight="normal">active voxel</text>
+<line x1="614.0" y1="492.0" x2="614.0" y2="504.0" stroke="#7d8894" stroke-width="1.2"/>
+<polygon points="614.0,510.0 610.4,504.0 617.6,504.0" fill="#7d8894"/>
+<text x="622.0" y="506.0" font-size="10" fill="#7d8894" text-anchor="start" font-weight="normal">same origin</text>
+<rect x="580.0" y="514.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="597.0" y="514.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="614.0" y="514.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="631.0" y="514.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="580.0" y="531.0" width="17.0" height="17.0" fill="#2f62a8" stroke="#ffffff" stroke-width="0.8"/>
+<text x="588.5" y="543.5" font-size="10.5" fill="#ffffff" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="597.0" y="531.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="614.0" y="531.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="631.0" y="531.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="580.0" y="548.0" width="17.0" height="17.0" fill="#2f62a8" stroke="#ffffff" stroke-width="0.8"/>
+<text x="588.5" y="560.5" font-size="10.5" fill="#ffffff" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="597.0" y="548.0" width="17.0" height="17.0" fill="#2f62a8" stroke="#ffffff" stroke-width="0.8"/>
+<text x="605.5" y="560.5" font-size="10.5" fill="#ffffff" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="614.0" y="548.0" width="17.0" height="17.0" fill="#e3832e" stroke="#ffffff" stroke-width="0.8"/>
+<text x="622.5" y="560.5" font-size="10.5" fill="#ffffff" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<rect x="631.0" y="548.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="580.0" y="565.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="597.0" y="565.0" width="17.0" height="17.0" fill="#2f62a8" stroke="#ffffff" stroke-width="0.8"/>
+<text x="605.5" y="577.5" font-size="10.5" fill="#ffffff" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">0</text>
+<rect x="614.0" y="565.0" width="17.0" height="17.0" fill="#e3832e" stroke="#ffffff" stroke-width="0.8"/>
+<text x="622.5" y="577.5" font-size="10.5" fill="#ffffff" text-anchor="middle" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">4</text>
+<rect x="631.0" y="565.0" width="17.0" height="17.0" fill="#f6f8fa" stroke="#ffffff" stroke-width="0.8"/>
+<rect x="580.0" y="514.0" width="68.0" height="68.0" fill="none" stroke="#7d8894" stroke-width="0.8"/>
+<text x="656.0" y="526.0" font-size="10.5" fill="#1f2328" text-anchor="start" font-weight="600">leaf of the grid</text>
+<text x="656.0" y="539.0" font-size="10.5" fill="#1f2328" text-anchor="start" font-weight="600">labels 0, ..., 4</text>
+<text x="656.0" y="555.0" font-size="10.5" fill="#2f62a8" text-anchor="start" font-weight="600">label &lt; 1: bit on</text>
+<text x="656.0" y="568.0" font-size="10.5" fill="#e3832e" text-anchor="start" font-weight="600">otherwise off</text>
+<text x="574.0" y="600.0" font-size="10.5" fill="#59636e" text-anchor="start" font-weight="normal">Labels are read through the</text>
+<text x="574.0" y="613.0" font-size="10.5" fill="#59636e" text-anchor="start" font-weight="normal">source leaf; they are never split.</text>
+<rect x="20.0" y="720.0" width="14.0" height="12.0" fill="#ffffff" stroke="#d4570f" stroke-width="2.2" rx="2"/>
+<text x="40.0" y="730.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">grid being split (5)</text>
+<rect x="176.0" y="720.0" width="14.0" height="12.0" fill="#ffffff" stroke="#d4570f" stroke-width="1.6" stroke-dasharray="4 3" rx="2"/>
+<text x="196.0" y="730.0" font-size="11" fill="#1f2328" text-anchor="start" font-weight="normal">siblings waiting meanwhile</text>
+<text x="20.0" y="748.0" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">Each grid is released once split: while split 5 runs, only the outlined grids, the finished outputs and the source are alive.</text>
+<text x="20.0" y="764.0" font-size="11" fill="#59636e" text-anchor="start" font-weight="normal">Numbered circles: order of the splits. The labels stay in the caller's sidecar: every split reads them in place, none copies them.</text>
+</svg>

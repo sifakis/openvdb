@@ -21,6 +21,11 @@ namespace nanovdb::tools::morphology {
 
 enum NearestNeighbors { NN_FACE = 6, NN_FACE_EDGE = 18, NN_FACE_EDGE_VERTEX = 26 };
 
+/// @brief The active voxels that refinement creates for each active voxel (i, j, k) of the source grid
+/// @details REFINE_ALL_CHILDREN: all 8 children, the voxels 2i, 2i + 1 by 2j, 2j + 1 by 2k, 2k + 1.
+///          REFINE_ORIGIN_CHILD: only the child at offset (0, 0, 0), the voxel (2i, 2j, 2k).
+enum RefineType { REFINE_ALL_CHILDREN, REFINE_ORIGIN_CHILD };
+
 } // namespace nanovdb::tools::morphology
 
 namespace nanovdb::util {

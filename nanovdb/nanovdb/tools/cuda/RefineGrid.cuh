@@ -35,6 +35,10 @@ namespace nanovdb {
 
 namespace tools::cuda {
 
+/// @brief 2x topological refinement of a device index grid. Each active voxel (i, j, k) of the source creates active
+///        voxels of the refined grid: all 8 of its children, 2i, 2i + 1 by 2j, 2j + 1 by 2k, 2k + 1
+///        (REFINE_ALL_CHILDREN, the default), or only the child at offset (0, 0, 0), the voxel (2i, 2j, 2k)
+///        (REFINE_ORIGIN_CHILD); see setOperation. Value tiles are not supported.
 template <typename BuildT, typename ResourceT = nanovdb::cuda::DeviceResource>
 class RefineGrid
 {
@@ -60,6 +64,11 @@ public:
     /// @brief Toggle on and off verbose mode
     /// @param level Verbose level: 0=quiet, 1=timing, 2=benchmarking
     void setVerbose(int level = 1) { mVerbose = level; }
+
+    /// @brief Set the refinement type, REFINE_ALL_CHILDREN by default
+    /// @param op REFINE_ALL_CHILDREN: each active voxel (i, j, k) creates all 8 of its children, 2i, 2i + 1 by
+    ///           2j, 2j + 1 by 2k, 2k + 1; REFINE_ORIGIN_CHILD: only the voxel (2i, 2j, 2k)
+    void setOperation(morphology::RefineType op) { mOp = op; }
 
     /// @brief Set the mode for checksum computation, which is disabled by default
     /// @param mode Mode of checksum computation
@@ -99,6 +108,7 @@ private:
     cudaStream_t            mStream{0};
     util::cuda::Timer       mTimer;
     int                     mVerbose{0};
+    morphology::RefineType  mOp{morphology::REFINE_ALL_CHILDREN};
     const GridT             *mDeviceSrcGrid;
     TreeData                mSrcTreeData;
 };// tools::cuda::RefineGrid<BuildT, ResourceT>
@@ -178,6 +188,8 @@ void RefineGrid<BuildT, ResourceT>::refineRoot()
     // overlaps is preemptively introduced into the root topology (each 2048^3 octant of the
     // source tile maps onto one refined tile). Root tiles that were preemptively introduced,
     // but end up having no active contents will be pruned in later stages of processing.
+    // The tiles are the same for either refinement type: the refined box ends at 2 * max + 1 for all children, and
+    // at 2 * max for the origin child only, and since root tiles have even edges, both ends lie in the same tile.
 
     topology::detail::ProcessedTileMap<RootT> tiles;
 
@@ -214,6 +226,8 @@ void RefineGrid<BuildT, ResourceT>::refineInternalNodes()
     // Computes the masks of upper and (densified) lower internal nodes, as a result of the refinement operation
     // Masks of lower internal nodes are densified in the sense that a serialized array of them is allocated,
     // as if every upper node had a full set of 32^3 lower children
+    // Either refinement type creates the same leaves: one per source octant (4^3 voxels) with an active voxel, since
+    // the origin child of a voxel lies in the same refined leaf as all its children
     if (auto srcLeafCount = mSrcTreeData.mNodeCount[0]) { // Unless it's an empty grid
         util::cuda::lambdaKernel<<<numBlocks(srcLeafCount), mNumThreads, 0, mStream>>>(
             srcLeafCount, util::morphology::cuda::RefineInternalNodesFunctor<BuildT>(),
@@ -240,10 +254,22 @@ void RefineGrid<BuildT, ResourceT>::refineLeafNodes()
 {
     // Refines the active masks of the source grid (as indicated at the leaf level), into a new grid that
     // has been already topologically refined to include all necessary leaf nodes.
+    // This is the only stage that depends on the refinement type.
     auto srcLeafCount = mSrcTreeData.mNodeCount[0];
     if (srcLeafCount) { // Unless grid is empty
-        util::cuda::lambdaKernel<<<numBlocks(srcLeafCount), mNumThreads, 0, mStream>>>(
-            srcLeafCount, util::morphology::cuda::RefineLeafMasksFunctor<BuildT>(), mDeviceSrcGrid, &mBuilder.data()->getGrid());
+        if (mOp == morphology::REFINE_ALL_CHILDREN) {
+            using Op = util::morphology::cuda::RefineLeafMasksFunctor<BuildT, morphology::REFINE_ALL_CHILDREN>;
+            util::cuda::lambdaKernel<<<numBlocks(srcLeafCount), mNumThreads, 0, mStream>>>(
+                srcLeafCount, Op(), mDeviceSrcGrid, &mBuilder.data()->getGrid());
+        }
+        else if (mOp == morphology::REFINE_ORIGIN_CHILD) {
+            using Op = util::morphology::cuda::RefineLeafMasksFunctor<BuildT, morphology::REFINE_ORIGIN_CHILD>;
+            util::cuda::lambdaKernel<<<numBlocks(srcLeafCount), mNumThreads, 0, mStream>>>(
+                srcLeafCount, Op(), mDeviceSrcGrid, &mBuilder.data()->getGrid());
+        }
+        else
+            throw std::runtime_error("RefineGrid: unknown refinement type");
+        cudaCheckError();
     }
 
     // Update leaf offsets and prefix sums

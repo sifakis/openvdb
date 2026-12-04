@@ -1,0 +1,7 @@
+NanoVDB:
+  New Features:
+  - Added tools::cuda::RefineGrid::setOperation, which selects the refinement type,
+    tools::morphology::RefineType. With REFINE_ALL_CHILDREN, the default and the
+    previous behavior, each active voxel (i, j, k) creates the 8 active voxels
+    2i, 2i + 1 by 2j, 2j + 1 by 2k, 2k + 1. With REFINE_ORIGIN_CHILD, it creates
+    only the active voxel (2i, 2j, 2k).

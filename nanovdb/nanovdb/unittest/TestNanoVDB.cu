@@ -4436,6 +4436,87 @@ TEST(TestNanoVDBCUDA, RefineCoarsen_ValueOnIndex)
     EXPECT_EQ(hostInput.grid<BuildT>()->mChecksum.full(), hostCoarsened.grid<BuildT>()->mChecksum.full());
 }// RefineCoarsen_ValueOnIndex
 
+// RefineGrid's two refinement types on the same source. With REFINE_ALL_CHILDREN (the default), each active voxel c
+// creates the 8 voxels 2c + (0 or 1 per axis); with REFINE_ORIGIN_CHILD, only the voxel 2c. Both create the same nodes,
+// and CoarsenGrid restores the source from either. The source has a full leaf at negative coordinates, a random
+// cluster around the origin, and voxels whose refined children fall on either side of root-tile boundaries.
+TEST(TestNanoVDBCUDA, RefineGrid_OriginChild)
+{
+    using BuildT = nanovdb::ValueOnIndex;
+    namespace morphology = nanovdb::tools::morphology;
+
+    std::vector<nanovdb::Coord> inputPoints;
+    for (int i = -8; i < 0; ++i) // a full leaf
+        for (int j = 0; j < 8; ++j)
+            for (int k = -8; k < 0; ++k) inputPoints.emplace_back(i, j, k);
+    std::mt19937 rng(4391);
+    std::uniform_int_distribution<int> near(-40, 40);
+    for (int n = 0; n < 4000; ++n) inputPoints.emplace_back(near(rng), near(rng), near(rng));
+    for (const auto& c : {nanovdb::Coord(2047, 0, 0), nanovdb::Coord(2048, 0, 0), nanovdb::Coord(-2048, -1, 5),
+                          nanovdb::Coord(-2049, 3, -2049), nanovdb::Coord(0, 0, 2048)})
+        inputPoints.push_back(c);
+    nanovdb::cuda::Buffer<nanovdb::Coord> inputBuffer(cudaStream_t(0), inputPoints.size(), nanovdb::cuda::noInit);
+    cudaCheck(cudaMemcpy(inputBuffer.data(), inputPoints.data(), inputBuffer.size_bytes(), cudaMemcpyHostToDevice));
+    nanovdb::tools::cuda::PointsToGrid<BuildT> converter;
+    converter.setChecksum(nanovdb::CheckMode::Full);
+    auto inputHandle = converter.getHandle(inputBuffer.data(), inputPoints.size(), SingleBufT());
+    const auto* inputGrid = inputHandle.deviceGrid<BuildT>();
+    ASSERT_TRUE(inputGrid);
+    auto hostInput = nanovdb::cuda::copyTo<nanovdb::HostBuffer>(inputHandle, cudaStream_t(0));
+    const auto& inputTree = hostInput.grid<BuildT>()->tree();
+
+    auto refine = [&](const morphology::RefineType* op) {
+        nanovdb::tools::cuda::RefineGrid<BuildT> refiner(inputGrid);
+        if (op) refiner.setOperation(*op);
+        refiner.setChecksum(nanovdb::CheckMode::Full);
+        return nanovdb::cuda::copyTo<nanovdb::HostBuffer>(refiner.getHandle(SingleBufT()), cudaStream_t(0));
+    };
+    const morphology::RefineType allChildren = morphology::REFINE_ALL_CHILDREN, originChild = morphology::REFINE_ORIGIN_CHILD;
+    auto hostDefault = refine(nullptr);
+    auto hostAll     = refine(&allChildren);
+    auto hostOrigin  = refine(&originChild);
+
+    // The default is REFINE_ALL_CHILDREN
+    ASSERT_EQ(hostDefault.bufferSize(), hostAll.bufferSize());
+    EXPECT_EQ(0, std::memcmp(hostDefault.data(), hostAll.data(), hostAll.bufferSize()));
+
+    // Each source voxel c creates exactly its 8 children, or exactly its origin child 2c
+    const auto* allGrid    = hostAll.grid<BuildT>();
+    const auto* originGrid = hostOrigin.grid<BuildT>();
+    ASSERT_TRUE(allGrid && originGrid);
+    const uint64_t voxelCount = inputTree.activeVoxelCount();
+    EXPECT_EQ(8 * voxelCount, allGrid->activeVoxelCount());
+    EXPECT_EQ(voxelCount, originGrid->activeVoxelCount());
+    auto allAcc = allGrid->getAccessor();
+    auto originAcc = originGrid->getAccessor();
+    uint64_t missingAll = 0, missingOrigin = 0;
+    for (uint32_t l = 0; l < inputTree.nodeCount(0); ++l)
+        for (auto it = inputTree.getFirstLeaf()[l].beginValueOn(); it; ++it) {
+            const auto origin = nanovdb::util::morphology::refineCoord(it.getCoord());
+            for (int d = 0; d < 8; ++d)
+                missingAll += !allAcc.isActive(origin.offsetBy(d >> 2, (d >> 1) & 1, d & 1));
+            missingOrigin += !originAcc.isActive(origin);
+        }
+    EXPECT_EQ(0u, missingAll);
+    EXPECT_EQ(0u, missingOrigin);
+
+    // Both create the same nodes, in the same order
+    for (int level = 0; level < 3; ++level) EXPECT_EQ(allGrid->tree().nodeCount(level), originGrid->tree().nodeCount(level));
+    EXPECT_EQ(allGrid->tree().root().tileCount(), originGrid->tree().root().tileCount());
+    for (uint32_t l = 0; l < allGrid->tree().nodeCount(0); ++l)
+        EXPECT_EQ(allGrid->tree().getFirstLeaf()[l].origin(), originGrid->tree().getFirstLeaf()[l].origin());
+
+    // CoarsenGrid restores the source from either refinement
+    for (auto* refined : {&hostAll, &hostOrigin}) {
+        auto deviceRefined = nanovdb::cuda::copyTo<SingleBufT>(*refined, cudaStream_t(0));
+        nanovdb::tools::cuda::CoarsenGrid<BuildT> coarsener(deviceRefined.template deviceGrid<BuildT>());
+        coarsener.setChecksum(nanovdb::CheckMode::Full);
+        auto hostCoarsened = nanovdb::cuda::copyTo<nanovdb::HostBuffer>(coarsener.getHandle(SingleBufT()), cudaStream_t(0));
+        ASSERT_TRUE(hostCoarsened.grid<BuildT>());
+        EXPECT_EQ(hostInput.grid<BuildT>()->mChecksum.full(), hostCoarsened.grid<BuildT>()->mChecksum.full());
+    }
+}// RefineGrid_OriginChild
+
 namespace {
 
 /// Drives RefineInternalNodesFunctor over every source leaf of a batch: the leaf's member is

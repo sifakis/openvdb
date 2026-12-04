@@ -854,31 +854,37 @@ struct PruneLeafMasksFunctor
     }
 };
 
-template <typename BuildT>
+template <typename BuildT, tools::morphology::RefineType refineType = tools::morphology::REFINE_ALL_CHILDREN>
 struct RefineLeafMasksFunctor
 {
+    static constexpr bool allChildren = (refineType == tools::morphology::REFINE_ALL_CHILDREN);
+
+    // Refines one source octant, held as 4x4x4 voxels in the low bits of words 0-3, into a full leaf mask. Each
+    // source bit moves to the even position 2x, 2y, 2z; with REFINE_ALL_CHILDREN it is also copied to the odd
+    // positions next to it, filling its 2x2x2 children
     __device__
     static inline void refineMask(Mask<3>& mask)
     {
         for (int w = 0; w < 4; w++) {
             auto& word = mask.words()[w];
-            // Refine and duplicate along z-axis
+            // Refine along z-axis (and duplicate, for all children)
             word &= 0x000000000f0f0f0fUL;
             word |= (word << 2);
             word &= 0x0000000033333333UL;
             word |= (word << 1);
             word &= 0x0000000055555555UL;
-            word |= (word << 1);
-            // Refine and duplicate along y-axis
+            if constexpr (allChildren) word |= (word << 1);
+            // Refine along y-axis (and duplicate, for all children)
             word |= (word << 16);
             word &= 0x0000ffff0000ffffUL;
             word |= (word << 8);
             word &= 0x00ff00ff00ff00ffUL;
-            word |= (word << 8);
+            if constexpr (allChildren) word |= (word << 8);
         }
-        // Refine and duplicate along x-axis
+        // Refine along x-axis: the even words take the refined ones, and the odd words copy them (for all children)
+        // or are cleared. Descending, so each word is read before it is overwritten
         for (int w = 7; w > 0; w--)
-            mask.words()[w] = mask.words()[w>>1];
+            mask.words()[w] = (allChildren || !(w & 1)) ? mask.words()[w>>1] : 0UL;
     }
 
     // Intended to be called via nanovdb::util::cuda::lambdaKernel

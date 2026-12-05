@@ -151,19 +151,35 @@ def line(mask, pick):
     keys = np.unique(xs)
     return np.interp(stations, keys, np.array([pick(cz[mask][xs == k]) for k in keys]))
 zn, zs = line(north, np.max) + 0.3, line(~north, np.min) - 0.3   # 0.3 m into the river: the block backs the bank's sheet
+piece = 16.0  # m: the ground blocks' faces are cut into triangles no longer than about this
 def strip(za, zb, y):
-    a = np.c_[stations, np.full(len(stations), y), za]
-    b = np.c_[stations, np.full(len(stations), y), zb]
-    return np.concatenate([np.stack([a[:-1], b[:-1], b[1:]], axis=1), np.stack([a[:-1], b[1:], a[1:]], axis=1)])
+    """The level face at height y between the lines za(x) and zb(x): between two stations, quads of at most `piece`
+    along z, two triangles each. The corners on a station's line differ only in z, so the pieces of the strips on
+    its two sides meet along that line without a gap, however many each has."""
+    out = []
+    for i in range(len(stations) - 1):
+        n = max(1, int(np.ceil(max(abs(zb[i] - za[i]), abs(zb[i + 1] - za[i + 1])) / piece)))
+        s = np.arange(n + 1) / n
+        a = np.c_[np.full(n + 1, stations[i]), np.full(n + 1, y), za[i] + (zb[i] - za[i]) * s]
+        b = np.c_[np.full(n + 1, stations[i + 1]), np.full(n + 1, y), za[i + 1] + (zb[i + 1] - za[i + 1]) * s]
+        out += [np.stack([a[:-1], a[1:], b[1:]], axis=1), np.stack([a[:-1], b[1:], b[:-1]], axis=1)]
+    return np.concatenate(out)
 def block(za, zb, top, bottom):
-    """One closed surface between the lines za(x) and zb(x), from `bottom` to `top`: no faces inside it. Its top and
-    bottom are triangles 2 m wide and hundreds of meters long; MeshToSDF signs them correctly only with the
-    cancellation-free closest point on a triangle (nanovdb/math/Proximity.h of this branch)."""
+    """One closed surface between the lines za(x) and zb(x), from `bottom` to `top`: no faces inside it. A station's
+    line can be hundreds of meters long, and next to a triangle that long the single-precision distance of MeshToGrid
+    is too large by several thousandths of a voxel: more than the 0.001 voxel that ball certification tolerates, which
+    then signs the inside of the block as outside. So the faces are cut into pieces (see `piece`). MeshToSDF also needs
+    the cancellation-free closest point on a triangle (nanovdb/math/Proximity.h of this branch)."""
     upper, lower = strip(za, zb, top), strip(za, zb, bottom)
     add(upper.reshape(-1, 3), np.arange(3 * len(upper)).reshape(-1, 3))
     add(lower.reshape(-1, 3), np.arange(3 * len(lower)).reshape(-1, 3)[:, ::-1])
     ring = np.concatenate([np.c_[stations, za], np.c_[stations, zb][::-1]])   # the outline, in (x, z)
-    walls = [[(xa, top, z0), (xb, top, z1), (xb, bottom, z1), (xa, bottom, z0)] for (xa, z0), (xb, z1) in zip(ring, np.roll(ring, -1, axis=0))]
+    walls = []
+    for (xa, z0), (xb, z1) in zip(ring, np.roll(ring, -1, axis=0)):          # one upright quad per `piece` of an edge
+        n = max(1, int(np.ceil(np.hypot(xb - xa, z1 - z0) / piece)))
+        for k in range(n):
+            (xc, zc), (xd, zd) = [(xa + (xb - xa) * s, z0 + (z1 - z0) * s) for s in (k / n, (k + 1) / n)]
+            walls.append([(xc, top, zc), (xd, top, zd), (xd, bottom, zd), (xc, bottom, zc)])
     add(np.asarray(walls).reshape(-1, 3), (np.array([(0, 1, 2), (0, 2, 3)])[None] + 4 * np.arange(len(walls))[:, None, None]).reshape(-1, 3))
 block(np.full(len(stations), far_north), np.maximum(zn, far_north + 0.1), -0.35, -base + 0.3)
 block(np.minimum(zs, far_south - 0.1), np.full(len(stations), far_south), -0.35, -base + 0.3)

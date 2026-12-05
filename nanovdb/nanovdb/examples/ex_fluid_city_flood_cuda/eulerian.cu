@@ -392,7 +392,7 @@ struct Simulation
     int    maxReleaseIterations = 8;
     int    releaseAxes    = 0;     // 0: only walls above the water let go; otherwise bit a = walls normal to axis a (experiments)
     int    normCount      = 3;     // pseudo-time steps of the tracker's normalize per step (its default)
-    int    bandGrow       = 3;     // dilations before the wall rule: the wall needs 3 layers behind any water it touches
+    int    bandGrow       = 1;     // dilations of the band before the wall rule and the tracker's normalize (BANDGROW)
     advect::Scheme phiScheme = advect::MacCormackClamp, velocityScheme = advect::MacCormackClamp;
     float  phiCorrectionLimit = 3.0e38f; // experiment (PHI_LIMIT): largest MacCormack correction of phi kept, in voxels
     // Volume control (Kim et al. 2007, Simulation of Bubbles in Foam With The Volume Control Method, section 4.1), with
@@ -467,7 +467,40 @@ struct Simulation
         long     limited = 0; // velocity components VMAX cut in the last step
         long     forced = 0; // voxels the safety net of the wall rule moved to the other side of zero, over the run
         uint64_t fluidCells = 0, bandVoxels = 0, domainVoxels = 0;
+        uint64_t mostBandVoxels = 0, mostDomainVoxels = 0; // over the steps of the run
     } stats;
+    // WATER=<file>: the next band update writes the level set it is given, after the wall rule and before the
+    // tracker dilates it, as a band file (uint64 voxel count, then per active voxel int32 x, y, z and float32 phi in
+    // voxels), and clears this name.
+    std::string waterFile;
+
+    void writeWater(const StateT& s)
+    {
+        if (waterFile.empty()) return;
+        std::vector<char>  bytes(s.grid.buffer().size());
+        std::vector<float> phi(s.phi.size());
+        cudaCheck(cudaMemcpy(bytes.data(), s.grid.buffer().data(), bytes.size(), cudaMemcpyDeviceToHost));
+        cudaCheck(cudaMemcpy(phi.data(), s.phi.data(), s.phi.size_bytes(), cudaMemcpyDeviceToHost));
+        const auto&    tree  = reinterpret_cast<const GridT*>(bytes.data())->tree();
+        const uint64_t count = tree.activeVoxelCount();
+        std::FILE*     file  = std::fopen(waterFile.c_str(), "wb");
+        if (!file) throw std::runtime_error("cannot write " + waterFile);
+        std::fwrite(&count, sizeof(count), 1, file);
+        for (uint32_t l = 0; l < tree.nodeCount(0); ++l) {
+            const auto& leaf = tree.getFirstLeaf()[l];
+            for (uint32_t m = 0; m < 512; ++m) {
+                if (!leaf.isActive(m)) continue;
+                const nanovdb::Coord c = leaf.offsetToGlobalCoord(m);
+                const int32_t        xyz[3] = {c[0], c[1], c[2]};
+                std::fwrite(xyz, sizeof(int32_t), 3, file);
+                std::fwrite(&phi[leaf.getValue(m)], sizeof(float), 1, file);
+            }
+        }
+        std::fclose(file);
+        std::printf("%s: the level set of %llu voxels that the band update of step %ld takes, at t %.7f\n", waterFile.c_str(),
+                    (unsigned long long)count, stats.steps + stepsBefore + 1, time);
+        waterFile.clear();
+    }
 
     const GridT* bandGrid() const { return band->grid.deviceGrid<BuildT>(); }
     const GridT* domainGrid() const { return domain->deviceGrid<BuildT>(); }
@@ -707,6 +740,7 @@ struct Simulation
             if (diagnose) v[0] = this->bandVolume(*band, band->phi.data()), v[1] = this->bandVolume(*band, newPhi.data());
             band->phi = std::move(newPhi);
             this->applyWallRule(*band);
+            this->writeWater(*band);
             gStage = "band update: tracker on the advected values";
             this->checkClosure("after advection", *band);
             TrackerT dilated(std::move(band->grid), std::move(band->phi), background);
@@ -745,6 +779,7 @@ struct Simulation
         if (diagnose) v[0] = this->bandVolume(*band, band->phi.data()), v[1] = this->bandVolume(*band, newPhi.data());
         band->phi = std::move(newPhi);
         this->applyWallRule(*band);
+        this->writeWater(*band);
         gStage = "band update: tracker on the advected values";
         this->checkClosure("after advection", *band);
         if (diagnose) {
@@ -1243,6 +1278,7 @@ struct Simulation
         time += dt;
         gTime = time;
         stats.bandVoxels = band->phi.size() - 1, stats.domainVoxels = domainCount - 1;
+        stats.mostBandVoxels = std::max(stats.mostBandVoxels, stats.bandVoxels), stats.mostDomainVoxels = std::max(stats.mostDomainVoxels, stats.domainVoxels);
         cudaCheck(cudaDeviceSynchronize());
         const auto t6 = std::chrono::steady_clock::now();
         if (gMemory) stats.partPeak[5] = std::max(stats.partPeak[5], gMemory->peak()), gMemory->reset();
@@ -2107,8 +2143,13 @@ static int runDam(int nx, int ny, int nz, double width, double height, double en
                     sums[3], st.invalid, st.releasedFaces);
         return 0;
     }
+    // WATER=<file>: the first step writes the level set that its band update takes (see Simulation::waterFile) and
+    // the run ends with that step.
+    if (const char* v = std::getenv("WATER")) sim.waterFile = v;
+    const uint64_t bandAtStart = sim.band->phi.size() - 1, domainAtStart = sim.domainCount - 1;
     for (int i = firstStep; sim.time * timeScale < endTime; ++i) {
         sim.step(1.0);
+        if (std::getenv("WATER")) break;
         if (nextSave < saveAt.size() && sim.time * timeScale >= saveAt[nextSave] && std::getenv("CKPT_SAVE")) {
             char name[512];
             std::snprintf(name, sizeof(name), "%s_%.2f.ckpt", std::getenv("CKPT_SAVE"), saveAt[nextSave]);
@@ -2252,6 +2293,25 @@ static int runDam(int nx, int ny, int nz, double width, double height, double en
                         "phi < 0 %+.1f, with phi >= 0 next to one with phi < 0 %+.1f, with phi >= 0 and no such neighbor %+.1f; "
                         "water in them now: %.0f, %.0f, %.0f, %.0f\n", sim.implied[0], sim.implied[1], sim.implied[2], sim.implied[3],
                         sim.waterIn[0], sim.waterIn[1], sim.waterIn[2], sim.waterIn[3]);
+    }
+    // The run in one line of name=value fields, for scripts: the steps of this process (first_step is 1 unless the run
+    // continued from a checkpoint), the time of the steps alone and of their six parts per step (every part waits for
+    // the device, so reports, frames and checkpoints, which are made between steps, are outside), the voxels of the
+    // domain (active_voxels) and of the band at the start, at the end and at most, and the most device memory in use
+    // during a part of a step, over what was in use before the solver's state was made (the obstacle is not in it).
+    {
+        const auto& st = sim.stats;
+        double total = 0, peak = 0;
+        for (double ms : st.partMs) total += ms;
+        for (double mib : st.partPeak) peak = std::max(peak, mib);
+        const double steps = double(std::max(st.steps, 1L));
+        std::printf("part=examples example=city_flood first_step=%d steps=%ld sim_time_s=%.3f per_step_ms=%.3f active_voxels_start=%llu "
+                    "active_voxels_end=%llu active_voxels_max=%llu band_voxels_start=%llu band_voxels_end=%llu band_voxels_max=%llu peak_MiB=%.0f "
+                    "stage_ms=\"advection=%.3f band_update=%.3f domain_rebuild=%.3f pressure=%.3f extrapolation=%.3f end_of_step_rule=%.3f\"\n",
+                    firstStep, st.steps, total / 1000.0, total / steps, (unsigned long long)domainAtStart, (unsigned long long)st.domainVoxels,
+                    (unsigned long long)std::max(st.mostDomainVoxels, domainAtStart), (unsigned long long)bandAtStart,
+                    (unsigned long long)st.bandVoxels, (unsigned long long)std::max(st.mostBandVoxels, bandAtStart), peak, st.partMs[0] / steps,
+                    st.partMs[1] / steps, st.partMs[2] / steps, st.partMs[3] / steps, st.partMs[4] / steps, st.partMs[5] / steps);
     }
     return 0;
 }

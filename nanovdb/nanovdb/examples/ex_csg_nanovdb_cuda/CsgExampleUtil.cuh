@@ -94,6 +94,23 @@ template<typename M> inline bool same(const std::vector<M>& a, const std::vector
     return a.size() == b.size() && (a.empty() || std::memcmp((const void*)a.data(), (const void*)b.data(), a.size() * sizeof(M)) == 0);
 }
 
+/// @brief The most bytes in use in the memory pool of the default resource since the last resetPoolPeak().
+inline uint64_t poolPeakBytes()
+{
+    int device = 0; cudaMemPool_t pool; cuuint64_t bytes = 0;
+    cudaCheck(cudaGetDevice(&device));
+    cudaCheck(cudaDeviceGetDefaultMemPool(&pool, device));
+    cudaCheck(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemHigh, &bytes));
+    return bytes;
+}
+inline void resetPoolPeak()
+{
+    int device = 0; cudaMemPool_t pool; cuuint64_t zero = 0; // setting the high-water mark to 0 resets it to the bytes in use now
+    cudaCheck(cudaGetDevice(&device));
+    cudaCheck(cudaDeviceGetDefaultMemPool(&pool, device));
+    cudaCheck(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrUsedMemHigh, &zero));
+}
+
 template<typename F> inline void timeIt(const char* label, F f, int reps = 41)
 {
     for (int i = 0; i < 2; ++i) f();

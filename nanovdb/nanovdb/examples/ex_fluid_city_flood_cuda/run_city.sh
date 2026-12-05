@@ -58,7 +58,7 @@ echo $H > $D/voxel.txt
 if [ ! -s $D/scene.sdf ]; then
   $PY -I build_city.py $D/scene.obj $H "${SCENE[@]}" > $D/build.txt 2>&1 || { cat $D/build.txt; exit 1; }
   RES=$(grep -o "resolution for this voxel: [0-9.]*" $D/build.txt | grep -o "[0-9.]*$")
-  bin/gen_sdf $D/scene.obj $(printf "%.0f" $RES) 6 $D/scene.sdf > $D/sdf.txt 2>&1 || { cat $D/sdf.txt; exit 1; }
+  bin/gen_sdf $D/scene.obj $(printf "%.0f" $RES) 6 $D/scene.sdf ball > $D/sdf.txt 2>&1 || { cat $D/sdf.txt; exit 1; }
   rm -f $D/scene.obj
 fi
 TANK=$(grep "^tank" $D/build.txt | awk '{print $2, $3, $4}')

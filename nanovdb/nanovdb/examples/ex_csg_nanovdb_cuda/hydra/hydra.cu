@@ -15,7 +15,7 @@
 ///        the union hides it. A level set cannot be moved without resampling its values, so every moved solid is
 ///        converted from its moved mesh: with N heads, 2 N + 1 MeshToSDF conversions, N intersections, N unions.
 ///
-/// usage: hydra scene.txt longestExtentInVoxels outDir [--operands]
+/// usage: hydra scene.txt longestExtentInVoxels outDir [--operands] [--heuristic] [--runs N]
 ///        hydra --band mesh.obj longestExtentInVoxels out.band
 ///
 ///        scene.txt (plan_hydra.py writes one) has one line "body <mesh.obj>" and one line per head,
@@ -31,6 +31,12 @@
 ///        every CSG operation and of the sign propagation of every converted level set (see warmUp) and the number of surface voxels of the result that lie on a cut.
 ///        --operands   also write the level sets that the intersections take: model_<name>.band and
 ///                     cutter_<name>.band
+///        --heuristic  MeshToSDF signs with its heuristic barrier instead of ball certification
+///        --runs N     first make the hydra N + 1 times with nothing downloaded or written, the first time not
+///                     timed, and print as the last line, in name=value fields for scripts: the median, the least
+///                     and the largest time of an assembly (the sum of its conversions, sign propagations and CSG
+///                     operations), the median of each of these sums, the active voxels of the result and the
+///                     most device memory in use during an assembly
 ///        --band       only convert one mesh, centered and scaled like the body, and write its level set
 
 #include "CsgExampleUtil.cuh"
@@ -85,7 +91,8 @@ template<typename F> static auto timed(double& ms, F f)
 /// @brief The narrow-band level set of a closed triangle mesh (points in voxels), half-width W. MeshToSDF runs on
 ///        the device; its voxels closer than W to the surface then go through a host copy into a
 ///        LevelSetTracker::State, the form the CSG operations take. @a ms receives the wall time of MeshToSDF alone.
-static StateT meshToLevelSet(const Mesh& m, ResourceT& res, double& ms)
+using SigningT = tools::cuda::MeshToSDF<BuildT, ResourceT>::BarrierSigning;
+static StateT meshToLevelSet(const Mesh& m, SigningT signing, ResourceT& res, double& ms)
 {
     nanovdb::cuda::ResourceRef<ResourceT> ref(res);
     BufT<nanovdb::Vec3f> dPts(cudaStream_t(0), ref, m.points.size(), nanovdb::cuda::noInit);
@@ -95,6 +102,7 @@ static StateT meshToLevelSet(const Mesh& m, ResourceT& res, double& ms)
     auto converted = timed(ms, [&] {
         tools::cuda::MeshToSDF<BuildT, ResourceT> converter(dPts.data(), uint32_t(m.points.size()), dTris.data(), uint32_t(m.triangles.size()), nanovdb::Map(), 0, res);
         converter.setNarrowBandWidth(W);
+        converter.setBarrierSigning(signing);
         return converter.getHandleAndSDF();
     });
     auto& [handle, sdfBytes] = converted;
@@ -219,14 +227,38 @@ struct Head { std::string name, mesh, cutter; Matrix matrix; };
 /// @brief One conversion, one intersection, one union and one sign propagation, not timed. The first call of a tool pays once for work
 ///        that is not its own (the driver loads the device code, the memory resource takes its blocks from the
 ///        device), so the times that main prints are those of calls after this one.
-static void warmUp(const Mesh& mesh, ResourceT& res)
+static void warmUp(const Mesh& mesh, SigningT signing, ResourceT& res)
 {
     double unused;
-    const StateT a = meshToLevelSet(mesh, res, unused);
+    const StateT a = meshToLevelSet(mesh, signing, res, unused);
     const StateT b = tools::cuda::csgIntersection<BuildT, float, ResourceT>(a, a, 0, res);
     const StateT c = tools::cuda::csgUnion<BuildT, float, ResourceT>(a, b, 0, res);
     signPropagationMs(c, res);
     cudaCheck(cudaDeviceSynchronize());
+}
+
+/// @brief The hydra from meshes already placed in the grid, with nothing downloaded or written in between.
+///        @a ms receives the wall times in milliseconds, summed over the calls of a kind: MeshToSDF of the models
+///        (the body included), MeshToSDF of the cutters, the sign propagations of these level sets (see
+///        signPropagationMs), the intersections, the unions. Returns the active voxels of the result.
+static uint64_t assemble(const Mesh& body, const std::vector<std::array<Mesh, 2>>& heads, SigningT signing, ResourceT& res, std::array<double, 5>& ms)
+{
+    ms.fill(0.0);
+    double t;
+    const StateT bodySet = meshToLevelSet(body, signing, res, t);
+    ms[0] += t; ms[2] += signPropagationMs(bodySet, res);
+    std::unique_ptr<StateT> result;
+    for (const auto& [modelMesh, cutterMesh] : heads) {
+        const StateT model = meshToLevelSet(modelMesh, signing, res, t);
+        ms[0] += t; ms[2] += signPropagationMs(model, res);
+        const StateT cutter = meshToLevelSet(cutterMesh, signing, res, t);
+        ms[1] += t; ms[2] += signPropagationMs(cutter, res);
+        const StateT head = timed(t, [&] { return tools::cuda::csgIntersection<BuildT, float, ResourceT>(model, cutter, 0, res); });
+        ms[3] += t;
+        result = std::make_unique<StateT>(timed(t, [&] { return tools::cuda::csgUnion<BuildT, float, ResourceT>(result ? *result : bodySet, head, 0, res); }));
+        ms[4] += t;
+    }
+    return util::cuda::DeviceGridTraits<BuildT>::getTreeData(result->grid.template deviceGrid<BuildT>(), 0).mVoxelCount;
 }
 
 int main(int argc, char** argv)
@@ -238,15 +270,20 @@ int main(int argc, char** argv)
         const Mesh mesh = loadObj(argv[2]);
         placement(mesh, std::stof(argv[3]), middle, scale);
         double unused;
-        printf("%s: %llu active voxels\n", argv[2], (unsigned long long)writeBand(download(meshToLevelSet(placed(mesh, identity, middle, scale), res, unused)), argv[4]));
+        printf("%s: %llu active voxels\n", argv[2], (unsigned long long)writeBand(download(meshToLevelSet(placed(mesh, identity, middle, scale), SigningT::Ball, res, unused)), argv[4]));
         return 0;
     }
-    if (argc < 4) { printf("usage: %s scene.txt longestExtentInVoxels outDir [--operands]\n       %s --band mesh.obj longestExtentInVoxels out.band\n", argv[0], argv[0]); return 1; }
+    if (argc < 4) { printf("usage: %s scene.txt longestExtentInVoxels outDir [--operands] [--heuristic] [--runs N]\n       %s --band mesh.obj longestExtentInVoxels out.band\n", argv[0], argv[0]); return 1; }
     const float extent = std::stof(argv[2]);
     const std::string scenePath = argv[1], outDir = argv[3];
     const std::string sceneDir = scenePath.find('/') == std::string::npos ? std::string(".") : scenePath.substr(0, scenePath.rfind('/'));
     bool writeOperands = false;
-    for (int i = 4; i < argc; ++i) if (std::strcmp(argv[i], "--operands") == 0) writeOperands = true;
+    SigningT signing = SigningT::Ball;
+    for (int i = 4; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--operands") == 0) writeOperands = true;
+        if (std::strcmp(argv[i], "--heuristic") == 0) signing = SigningT::Heuristic;
+    }
+    const int runs = intOption(argc, argv, "--runs", 0);
 
     std::string bodyPath; std::vector<Head> heads;
     {
@@ -283,7 +320,8 @@ int main(int argc, char** argv)
         fprintf(f, "]}\n");
         fclose(f);
     }
-    printf("%s: %zu vertices, %zu triangles, longest extent %g voxels, band half-width %g voxels\n", bodyPath.c_str(), bodyMesh.points.size(), bodyMesh.triangles.size(), extent, W);
+    printf("%s: %zu vertices, %zu triangles, longest extent %g voxels, band half-width %g voxels, %s\n", bodyPath.c_str(), bodyMesh.points.size(), bodyMesh.triangles.size(), extent, W,
+           signing == SigningT::Ball ? "ball certification" : "heuristic barrier");
 
     {
         cudaDeviceProp device; int id;
@@ -291,11 +329,43 @@ int main(int argc, char** argv)
         cudaCheck(cudaGetDeviceProperties(&device, id));
         printf("GPU: %s\n", device.name);
     }
-    warmUp(placed(bodyMesh, identity, middle, scale), res);
+    warmUp(placed(bodyMesh, identity, middle, scale), signing, res);
+
+    // --runs N: the assembly alone N + 1 times, the first not timed, before the hydra is made once more below with
+    // its level sets downloaded and written.
+    std::string summary;
+    if (runs > 0) {
+        const Mesh placedBody = placed(bodyMesh, identity, middle, scale);
+        std::vector<std::array<Mesh, 2>> placedHeads;
+        size_t triangles = placedBody.triangles.size();
+        for (const Head& h : heads) {
+            placedHeads.push_back({placed(loadObj(h.mesh), h.matrix, middle, scale), placed(loadObj(h.cutter), h.matrix, middle, scale)});
+            triangles += placedHeads.back()[0].triangles.size() + placedHeads.back()[1].triangles.size();
+        }
+        std::array<std::vector<double>, 5> parts; // per kind of call, the sum of its times in every run
+        std::vector<double> totals;
+        uint64_t voxels = 0, peakBytes = 0;
+        for (int run = -1; run < runs; ++run) {
+            std::array<double, 5> ms;
+            resetPoolPeak();
+            voxels = assemble(placedBody, placedHeads, signing, res, ms);
+            if (run < 0) continue;
+            peakBytes = std::max(peakBytes, poolPeakBytes());
+            for (int k = 0; k < 5; ++k) parts[k].push_back(ms[k]);
+            totals.push_back(ms[0] + ms[1] + ms[2] + ms[3] + ms[4]);
+        }
+        auto median = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+        char line[1024];
+        snprintf(line, sizeof(line), "part=examples example=hydra signing=%s triangles=%zu extent_voxels=%g runs=%d time_ms=%.3f time_min_ms=%.3f time_max_ms=%.3f active_voxels=%llu peak_MiB=%.0f "
+                 "stage_ms=\"mesh_to_sdf_models=%.3f mesh_to_sdf_cutters=%.3f sign_propagation=%.3f intersections=%.3f unions=%.3f\"",
+                 signing == SigningT::Ball ? "ball" : "heuristic", triangles, extent, runs, median(totals), *std::min_element(totals.begin(), totals.end()), *std::max_element(totals.begin(), totals.end()),
+                 (unsigned long long)voxels, double(peakBytes) / 1048576.0, median(parts[0]), median(parts[1]), median(parts[2]), median(parts[3]), median(parts[4]));
+        summary = line;
+    }
 
     // Wall times in milliseconds: of every MeshToSDF conversion and of every CSG operation, and their sums.
     double ms, modelMs, cutterMs, intersectionMs, unionMs, sumModelsMs = 0, sumCuttersMs = 0, sumIntersectionsMs = 0, sumUnionsMs = 0;
-    const StateT body = meshToLevelSet(placed(bodyMesh, identity, middle, scale), res, ms);
+    const StateT body = meshToLevelSet(placed(bodyMesh, identity, middle, scale), signing, res, ms);
     sumModelsMs += ms;
     double sumSignMs = signPropagationMs(body, res); // of the level sets converted from meshes: the body, the models, the cutters
     const HostState hostBody = download(body);
@@ -306,7 +376,7 @@ int main(int argc, char** argv)
     std::vector<HostState> hostCutters;
     for (const Head& h : heads) {
         const Mesh headMesh = loadObj(h.mesh);
-        const StateT model = meshToLevelSet(placed(headMesh, h.matrix, middle, scale), res, modelMs), cutter = meshToLevelSet(placed(loadObj(h.cutter), h.matrix, middle, scale), res, cutterMs);
+        const StateT model = meshToLevelSet(placed(headMesh, h.matrix, middle, scale), signing, res, modelMs), cutter = meshToLevelSet(placed(loadObj(h.cutter), h.matrix, middle, scale), signing, res, cutterMs);
         const StateT head = timed(intersectionMs, [&] { return tools::cuda::csgIntersection<BuildT, float, ResourceT>(model, cutter, 0, res); });
         hostCutters.push_back(download(cutter));
         const HostState hostModel = download(model);
@@ -349,5 +419,6 @@ int main(int argc, char** argv)
         }
     }
     printf("surface voxels (|value| < 1) %llu, of them on a cut %llu\n", (unsigned long long)surface, (unsigned long long)onCut);
+    if (runs > 0) printf("%s\n", summary.c_str());
     return 0;
 }

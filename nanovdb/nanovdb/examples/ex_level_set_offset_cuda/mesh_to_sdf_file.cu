@@ -8,7 +8,7 @@
 ///        in voxels. File: uint64 grid bytes, uint64 value count, double voxel size, float background, then the
 ///        grid buffer and the float sidecar (slot 0 = background).
 ///
-/// usage: mesh_to_sdf_file <mesh.obj> <res> <band in voxels> <out.sdf>
+/// usage: mesh_to_sdf_file <mesh.obj> <res> <band in voxels> <out.sdf> [heuristic|ball]   (barrier signing; default heuristic)
 
 #include <nanovdb/tools/cuda/MeshToSDF.cuh>
 #include <algorithm>
@@ -47,7 +47,7 @@ static void readObj(const char* path, std::vector<nanovdb::Vec3f>& pts, std::vec
 
 int main(int argc, char** argv)
 {
-    if (argc < 5) { std::printf("usage: mesh_to_sdf_file <mesh.obj> <res> <band> <out.sdf>\n"); return 1; }
+    if (argc < 5) { std::printf("usage: mesh_to_sdf_file <mesh.obj> <res> <band> <out.sdf> [heuristic|ball]\n"); return 1; }
     std::vector<nanovdb::Vec3f> pts;
     std::vector<nanovdb::Vec3i> tris;
     readObj(argv[1], pts, tris);
@@ -67,6 +67,7 @@ int main(int argc, char** argv)
 
     nanovdb::tools::cuda::MeshToSDF<BuildT> converter(dPts.data(), uint32_t(pts.size()), dTris.data(), uint32_t(tris.size()), map);
     converter.setNarrowBandWidth(band);
+    if (argc > 5 && std::string(argv[5]) == "ball") converter.setBarrierSigning(nanovdb::tools::cuda::MeshToSDF<BuildT>::BarrierSigning::Ball);
     auto [handle, sdf] = converter.getHandleAndSDF();
     cudaCheck(cudaDeviceSynchronize());
 

@@ -6,7 +6,7 @@
 /// @brief Motion by mean curvature of a level set made by tools::cuda::MeshToSDF. Every step is the update of
 ///        MeanCurvature.cuh followed by tools::cuda::LevelSetTracker::track().
 ///
-/// usage: mean_curvature_flow <in.sdf> <out dir> <steps> <frames> <preserve volume: 0 | 1> [schedule exponent] [dt / dx^2]
+/// usage: mean_curvature_flow <in.sdf> <out dir> <steps> <frames> <preserve volume: 0 | 1> [schedule exponent] [dt / dx^2] [stage times: 0 | 1]
 ///
 /// <in.sdf> is a file of ../ex_level_set_offset_cuda/mesh_to_sdf_file.cu, made with a band of 5 voxels (see
 /// MeanCurvature.cuh for why not 3). With <preserve volume> = 1 the flow keeps the enclosed volume and ends in a
@@ -20,6 +20,12 @@
 /// printed: the step, the time in dx^2, the active voxels, the area and the enclosed volume in voxels (from the band
 /// alone, see measure()), the volume against the first frame, the average curvature of the last step (0 without
 /// volume preservation) and the time per step since the previous frame.
+///
+/// The last line printed sums up the run as name=value fields: the steps, the time of the steps alone (frames are
+/// measured and written outside it), the active voxels at the start, at the end and at most, and the most device
+/// memory in use during the steps. With [stage times] = 1 the device is waited for after every part of a step and
+/// the line also has the time of each part: the update of MeanCurvature.cuh, the construction of the tracker (sign
+/// propagation) and track(). The total of such a run is longer than that of a run without.
 
 #include <nanovdb/NanoVDB.h>
 #include <nanovdb/tools/cuda/LevelSetTracker.cuh>
@@ -39,6 +45,7 @@ using StateT    = TrackerT::State;
 template <typename T>
 using BufferT = TrackerT::BufferT<T>;
 using HandleT = TrackerT::HandleT;
+using Clock   = std::chrono::steady_clock;
 
 static nanovdb::cuda::ResourceRef<ResourceT> ref()
 {
@@ -76,6 +83,16 @@ static HostLevelSet readSdf(const char* path, double& dx, float& background)
     h.phi.resize(valueCount);
     in.read(reinterpret_cast<char*>(h.gridBytes.data()), gridBytes).read(reinterpret_cast<char*>(h.phi.data()), valueCount * 4);
     return h;
+}
+
+// The memory pool that the default resource allocates from.
+static cudaMemPool_t memoryPool()
+{
+    int           device = 0;
+    cudaMemPool_t pool;
+    cudaCheck(cudaGetDevice(&device));
+    cudaCheck(cudaDeviceGetDefaultMemPool(&pool, device));
+    return pool;
 }
 
 template <typename F>
@@ -134,13 +151,14 @@ static void writeBand(const HostLevelSet& h, double dx, const std::string& path)
 
 int main(int argc, char** argv)
 {
-    if (argc < 6) { std::printf("usage: mean_curvature_flow <in.sdf> <out dir> <steps> <frames> <preserve volume: 0 | 1> [schedule exponent] [dt / dx^2]\n"); return 1; }
+    if (argc < 6) { std::printf("usage: mean_curvature_flow <in.sdf> <out dir> <steps> <frames> <preserve volume: 0 | 1> [schedule exponent] [dt / dx^2] [stage times: 0 | 1]\n"); return 1; }
     const std::string outDir = argv[2];
     const long   steps    = std::atol(argv[3]);
     const int    frames   = std::atoi(argv[4]);
     const bool   preserve = std::atoi(argv[5]) != 0;
     const double exponent = argc > 6 ? std::atof(argv[6]) : 1.0;
     const float  dtFactor = argc > 7 ? float(std::atof(argv[7])) : 1.f / 3.f;
+    const bool   stageTimes = argc > 8 && std::atoi(argv[8]) != 0;
 
     double dx;
     float  background;
@@ -159,20 +177,38 @@ int main(int argc, char** argv)
 
     long   step = 0;
     double volume0 = 0, lambda = 0;
+    double stepsMs = 0, stageMs[3] = {0, 0, 0}; // of all steps; of the curvature update, the tracker's construction, track()
+    const uint64_t voxelsAtStart = state.phi.size() - 1;
+    uint64_t       mostVoxels = voxelsAtStart;
+    cuuint64_t     peakBytes = 0; // setting the pool's high-water mark to 0 resets it to the bytes in use now
+    cudaCheck(cudaMemPoolSetAttribute(memoryPool(), cudaMemPoolAttrUsedMemHigh, &peakBytes));
     for (int frame = 0; frame <= frames; ++frame) {
         const long target = std::lround(double(steps) * std::pow(double(frame) / frames, exponent));
         const long first  = step;
         cudaCheck(cudaDeviceSynchronize());
-        const auto t0 = std::chrono::steady_clock::now();
+        const auto t0 = Clock::now();
+        auto stageStart = t0;
+        auto endStage = [&](int stage) { // with stage times: waits for the device and adds the time since the stage before
+            if (!stageTimes) return;
+            cudaCheck(cudaDeviceSynchronize());
+            const auto now = Clock::now();
+            stageMs[stage] += std::chrono::duration<double, std::milli>(now - stageStart).count();
+            stageStart = now;
+        };
         for (; step < target && state.phi.size() > 1; ++step) {
             BufferT<float> moved = curvature::meanCurvatureStep<TrackerT>(state, background, float(dx), dtFactor, preserve,
                                                                    cudaStream_t(0), &lambda);
+            endStage(0);
             TrackerT tracker(std::move(state.grid), std::move(moved), background);
+            endStage(1);
             tracker.track();
             state = tracker.release();
+            endStage(2);
+            mostVoxels = std::max(mostVoxels, uint64_t(state.phi.size() - 1));
         }
         cudaCheck(cudaDeviceSynchronize());
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        stepsMs += ms;
 
         const HostLevelSet h = download(state);
         double area = 0, volume = 0;
@@ -186,5 +222,14 @@ int main(int argc, char** argv)
                     step > first ? ms / double(step - first) : 0.0);
         std::fflush(stdout);
     }
+    cudaCheck(cudaMemPoolGetAttribute(memoryPool(), cudaMemPoolAttrUsedMemHigh, &peakBytes));
+    std::printf("part=examples example=mean_curvature_flow stage_times=%d steps=%ld sim_time_s=%.3f per_step_ms=%.3f "
+                "active_voxels_start=%llu active_voxels_end=%llu active_voxels_max=%llu peak_MiB=%.0f", int(stageTimes), step,
+                stepsMs / 1000.0, step ? stepsMs / double(step) : 0.0, (unsigned long long)voxelsAtStart,
+                (unsigned long long)(state.phi.size() - 1), (unsigned long long)mostVoxels, double(peakBytes) / 1048576.0);
+    if (stageTimes && step)
+        std::printf(" stage_ms=\"curvature=%.3f sign_propagation=%.3f track=%.3f\"", stageMs[0] / double(step),
+                    stageMs[1] / double(step), stageMs[2] / double(step));
+    std::printf("\n");
     return 0;
 }

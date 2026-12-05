@@ -58,13 +58,13 @@ repository's headers.
 ## The hydra
 
 The flow of the movie `hydra_mean_curvature_flow.mp4` starts from the hydra of `../ex_csg_nanovdb_cuda/hydra`: the surface of its
-result at 1024 voxels, written as a mesh, is converted again with a band of 5 voxels and flows at constant volume
-until it is a sphere.
+result at 1024 voxels, written as a mesh, is converted again with a band of 5 voxels and ball certification and
+flows at constant volume until it is a sphere.
 
 ```
 (cd ../ex_csg_nanovdb_cuda/hydra && bin/band_to_mesh output/1024/hydra.band output/1024/hydra.obj)
 mkdir -p output/hydra/band
-bin/mesh_to_sdf_file ../ex_csg_nanovdb_cuda/hydra/output/1024/hydra.obj 1024 5 output/hydra/level_set.sdf > output/hydra/sdf.txt
+bin/mesh_to_sdf_file ../ex_csg_nanovdb_cuda/hydra/output/1024/hydra.obj 1024 5 output/hydra/level_set.sdf ball > output/hydra/sdf.txt
 bin/mean_curvature_flow output/hydra/level_set.sdf output/hydra/band 248000 360 1 3 > output/hydra/run.log
 ```
 
@@ -79,19 +79,19 @@ On an NVIDIA GeForce RTX 5090 (`Reproduce.md` at the repository's root has the f
 
 | | |
 |---|---|
-| Input mesh | 10,586,792 vertices, 21,174,084 triangles |
-| Active voxels | 46,026,996 at the start, 12,241,518 at the end |
-| Time | 77.7 minutes for the 248,000 steps, 59 ms per step at the start and 17 ms at the end |
-| Area | 4,688,918 -> 1,221,639 voxels^2; the sphere of the same volume has 1,218,259 |
-| Volume | +0.094% over the run |
-| Frames | 361 files, 28 GB |
+| Input mesh | 10,444,754 vertices, 20,890,716 triangles |
+| Active voxels | 45,809,720 at the start, 12,264,447 at the end |
+| Time | 77.9 minutes for the 248,000 steps, 59 ms per step at the start and 17 ms at the end |
+| Area | 4,554,662 -> 1,223,874 voxels^2; the sphere of the same volume has 1,220,492 |
+| Volume | +0.153% over the run |
+| Frames | 361 files, 30 GB |
 
 ## Files
 
 | File | Content |
 |---|---|
 | `MeanCurvature.cuh` | The update: the curvature kernel, the average curvature, the new values. |
-| `mean_curvature_flow.cu` | Reads a level set, repeats (update, `track()`), writes the frames and one line of numbers per frame. |
+| `mean_curvature_flow.cu` | Reads a level set, repeats (update, `track()`), writes the frames and one line of numbers per frame, and at the end one line that sums up the run. A last argument of 1 also times the parts of a step. |
 | `verify.cu` | The checks against OpenVDB and exact solutions. |
 | `render_flow.py` | Renders a frame's mesh with ovrtx. |
 | `make_movie.sh` | Mesh -> level set -> flow -> meshes -> images -> movie. |

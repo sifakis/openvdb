@@ -99,7 +99,9 @@ folder takes 2.4 GB.
 
 `scene.json` records how the body was placed in the grid and the matrix of every head, for programs that draw the
 level sets. `bin/hydra ... --operands` also writes the level sets that the intersections take (`model_<i>.band`,
-`cutter_<i>.band`). The animation of the paper's supplementary material is made from these files by the paper
+`cutter_<i>.band`). `MeshToSDF` signs with ball certification; `--heuristic` takes its heuristic barrier instead.
+`--runs N` first times the assembly N times without writing anything and prints one line of name=value fields for
+the benchmark (`../../ex_benchmark_cuda`). The animation of the paper's supplementary material is made from these files by the paper
 repository's `figure factory/CSG/hydra/make_animation.py`, which runs the programs of this folder.
 
 ## Numbers
@@ -109,25 +111,27 @@ beyond the body's bounding box.
 
 | Body's longest extent | body | the eight heads together | hydra | triangles of the result |
 |---|---|---|---|---|
-| 220 voxels | 1,201,117 | 758,362 | 1,760,421 | 856,596 |
-| 1024 voxels | 29,480,970 | 17,874,439 | 42,967,024 | 21,174,084 |
+| 220 voxels | 1,102,414 | 740,621 | 1,646,341 | 842,308 |
+| 1024 voxels | 28,003,996 | 17,627,656 | 41,281,855 | 20,890,716 |
 
 Two runs at 220 voxels wrote the same `body.band`, `head_7.band` and `hydra.band`, byte for byte.
 
-Wall times on an NVIDIA GeForce RTX 5090 (32 GB, driver 595.112.07, CUDA 12.9, idle before the runs). The program
-prints the time of every conversion and of every CSG operation, after one conversion, one intersection, one union
-and one sign propagation that are not timed. Each run was made three times; the sums of the three differed by less
-than 6%, and the table is the second run. The nine models have 23,344,018 triangles, the eight cutters 22,270.
+Wall times on an NVIDIA GeForce RTX 5090 (32 GB, driver 595.112.07, CUDA 12.9), from the run of the paper's
+benchmark (`../../ex_benchmark_cuda`). `hydra ... --runs 5` makes the hydra five times with nothing downloaded or written, after once
+that is not timed, each conversion, sign propagation and CSG operation timed by itself; the sums below are the
+medians of the five. An assembly takes 1,147.6 ms in all (1,145.3 to 1,149.7) and at most 1,726 MiB of device
+memory. The nine models have 23,344,018 triangles, the eight cutters 22,270.
 
 | Body's longest extent | MeshToSDF, nine models | MeshToSDF, eight cutters | one intersection | one union | 16 CSG operations | sign propagation, 17 level sets |
 |---|---|---|---|---|---|---|
-| 220 voxels | 1001.6 ms | 20.7 ms | 0.84 to 1.26 ms | 1.32 to 1.43 ms | 19.1 ms | 0.72 ms |
-| 1024 voxels | 1042.1 ms | 28.6 ms | 1.26 to 1.63 ms | 2.45 to 2.95 ms | 33.7 ms | 1.45 ms |
+| 1024 voxels | 1078.4 ms | 36.6 ms | 1.27 to 1.65 ms | 2.41 to 3.15 ms | 31.3 ms | 1.31 ms |
 
-A level set converted from a mesh gets its invert masks by one sign propagation (`PropagateSign`); the last column
-is the sum of these 17. The CSG operations make the masks of their results without one. For comparison, one sign
-propagation on the finished hydra takes 0.08 ms at 220 and 0.34 ms at 1024 voxels; the program measures all of them
-by running `PropagateSign` once more on the level set.
+The two ranges are those of the eight operations in the pass that writes the files. A level set converted from a
+mesh gets its invert masks by one sign propagation (`PropagateSign`); the last column is the sum of these 17. The
+CSG operations make the masks of their results without one. For comparison, one sign propagation on the finished
+hydra takes 0.33 ms; the program measures all of them by running `PropagateSign` once more on the level set. The
+times of the earlier version of this example, whose conversions signed with the heuristic, are in this file as of
+commit a999efe5e (1024 voxels: 1042.1 and 28.6 ms for the conversions, 33.7 ms for the 16 operations).
 
 For timings of the CSG operations against OpenVDB see `../openvdb_comparison`.
 
@@ -140,11 +144,13 @@ the inside of the result in that form to `hydra.inside` and prints the counts:
 
 | Body's longest extent | inactive voxels of leaves | slots of lower nodes (8 voxels wide) | slots of upper nodes (128 voxels wide) |
 |---|---|---|---|
-| 220 voxels | 871,193 | 923 | 0 |
-| 1024 voxels | 32,611,628 | 323,945 | 0 |
+| 220 voxels | 893,113 | 1,103 | 0 |
+| 1024 voxels | 31,439,309 | 329,526 | 0 |
 
-At 220 voxels these, with the active voxels of negative value, are 2,168,212 voxels: the same voxels that a flood
-fill of the space off the band finds inside (no voxel differs, none is counted twice).
+With the earlier version, whose conversions signed with the heuristic, the counts at 220 voxels (871,193 and 923)
+with the active voxels of negative value were 2,168,212 voxels: the same voxels that a flood fill of the space off
+the band found inside (no voxel differed, none was counted twice). The check was not repeated with ball
+certification.
 
 ## The cuts that show
 
@@ -153,8 +159,8 @@ places where a cut is part of the visible surface instead of being hidden inside
 
 | Body's longest extent | surface voxels | of them on a cut |
 |---|---|---|
-| 220 voxels | 649,775 | 22 |
-| 1024 voxels | 14,707,876 | 175 |
+| 220 voxels | 562,076 | 2 |
+| 1024 voxels | 13,892,064 | 138 |
 
 That is 0.001% of the surface at 1024 voxels. The cut of a neck is not a circle, and the scale of a head is set from
 the mean radius of its cut; with the radius that holds 95% of the cut, and a margin of 0.03, the count at 1024 voxels

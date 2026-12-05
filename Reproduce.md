@@ -13,6 +13,7 @@ Sections:
 - [Mean curvature flow](#mean-curvature-flow)
 - [Mean curvature flow of the hydra](#mean-curvature-flow-of-the-hydra)
 - [Mesh pile](#mesh-pile)
+- [Benchmark](#benchmark)
 
 ## City flood scene
 
@@ -26,8 +27,8 @@ made by `MeshToSDF`.
 | Code | `nanovdb/nanovdb/examples/ex_fluid_city_flood_cuda/` (its `README.md` describes the scene, the files and the method's limits) |
 | Result | `output/flood/movie/movie.mp4`: 641 frames, 2560 x 1440, 24 frames per second, 26.7 s (8 frames per simulated second, so three times real time) |
 | Animation | `Supplementary material/video/Applications/city_flood.mp4` of the paper's repository: the movie with a panel of the run's numbers, made by `figure factory/CityFlood/caption_movie.py` there |
-| Simulation | NVIDIA GeForce RTX 5090 (32 GB): 6 h 44 min from the solver's start to its end, of which it was halted for 84 min (see [Notes](#notes)); its steps took 4.7 h |
-| Rendering | NVIDIA RTX PRO 3000 Blackwell laptop GPU (12 GB): 29 s per frame with its mesh, 5.1 h for 641 frames at that rate |
+| Simulation | NVIDIA GeForce RTX 5090 (32 GB): 5 h 15 min from the solver's start to its end; its steps took 4.6 h |
+| Rendering | NVIDIA RTX A6000 (48 GB), from the frames' meshes; on an NVIDIA RTX PRO 3000 Blackwell laptop GPU (12 GB) a frame of the earlier run took 29 s with its mesh |
 
 ### Assets to download
 
@@ -101,8 +102,9 @@ python3 caption_movie.py --run <this example>/output/flood --gpu "NVIDIA GeForce
 
 | MeshToSDF (`gen_sdf`) | |
 |---|---|
-| Input | the scene's mesh: 475,832 points, 156,791 triangles |
+| Input | the scene's mesh: 1,000,708 points, 331,815 triangles |
 | Resolution | 7643 (largest extent / voxel, from `build.txt`), narrow band of 6 voxels |
+| Signing | ball certification (`gen_sdf ... ball`) |
 
 | Solver (`eulerian dam 7644 580 7056 78.48 1 80`, switches from the environment) | |
 |---|---|
@@ -114,6 +116,7 @@ python3 caption_movie.py --run <this example>/output/flood --gpu "NVIDIA GeForce
 | Drops | on (`SPRAY=1`) |
 | Speed limit | velocity components held to 20 m/s (`VMAX=20`) |
 | Solids | `OBS_AT=mesh OBS_AXES=xyz OBS_OFFSET=0.6`: everything within 0.6 voxel of the mesh's solid |
+| Band | dilated once before the wall rule (`BANDGROW=1`, the solver's default) |
 | State files | every 5 simulated seconds, with the marker particles and the drops |
 
 | Rendering (`render_city.py`) | |
@@ -128,31 +131,28 @@ python3 caption_movie.py --run <this example>/output/flood --gpu "NVIDIA GeForce
 
 ### Numbers of the paper's run
 
-From the run's `build.txt`, `sdf.txt` and `out.log`, from the log of the script that halted it and from
-`tools/check_run.py`. GPU: GeForce RTX 5090. The four logs are in `figure factory/CityFlood/run_rtx5090/` of the
-paper's repository.
+From the run's `build.txt`, `sdf.txt` and `out.log` (2026-12-02). GPU: GeForce RTX 5090. The logs are in
+`figure factory/CityFlood/run_rtx5090/` of the paper's repository.
 
 | | |
 |---|---|
-| MeshToSDF | 1,083,861,759 active voxels, 683,803,938 of them negative; `gen_sdf` 5.84 s in all (mesh loading and writing the 4.8 GB file included); 23,487 MiB in use on the device at the peak |
+| MeshToSDF | 1,083,861,759 active voxels, 684,051,868 of them negative. The conversion alone, timed apart from the run on the same machine with the mesh already on the device: 602 ms, 14,851 MiB in use on the device at the peak |
 | Water at the start | 47,538,319 cells in the level set |
-| Steps | 13,787 in one attempt; 1,226 ms per step on average (595 ms the first step, 2,090 ms the last) |
-| Step time, parts | advection 405 ms, band update 147 ms, domain rebuild 10 ms, pressure 586 ms, extrapolation 48 ms, end-of-step rule 31 ms |
-| Solver's grid | water 47.4 -> 58.8 million cells, band 10.5 -> 70.3 million, domain 58.0 -> 137.5 million voxels (0.19% -> 0.44% of the tank) |
-| GPU memory | peak 17,334 MiB, plus 4,755 MiB for the obstacle |
-| Volume (level set + drops) | between 99.999% and 102.753% of the start up to 48 s, the peak at 27 s; above 103% from 53.5 s, 110% from 65.5 s, 123.791% at the end |
-| Drops at the end | 38.4 million, carrying 0.008% of the water |
-| Wet cells under the city blocks | 0 at 16, 36, 50, 65 and 80 s |
-| Reach of the water on the streets | 16 s: x 401..1112 m, north to z 559 m; 80 s: x 0..1333 m, north to z 63 m |
-| Frames | 641, 173 GB (the level set's band 160 GB, the drops 13 GB) |
+| Steps | 13,788 in one attempt; 1,201 ms per step on average (582 ms the first step, 2,134 ms the last) |
+| Step time, parts | advection 406 ms, band update 125 ms, domain rebuild 10 ms, pressure 591 ms, extrapolation 48 ms, end-of-step rule 21 ms |
+| Solver's grid | water 47.4 -> 59.6 million cells, band 10.3 -> 71.8 million, domain 57.9 -> 139.0 million voxels (0.19% -> 0.44% of the tank) |
+| GPU memory | peak 17,548 MiB, plus 4,755 MiB for the obstacle |
+| Volume (level set + drops) | between 99.999% and 102.948% of the start up to 48 s, the peak at 29.6 s; above 103% from 50.4 s, 110% from 61.9 s, 125.406% at the end |
+| Drops at the end | 43.8 million, carrying 0.007% of the water |
+| Frames | 641; each was turned into a mesh and sent to the rendering machine during the run, 308 GB in all (the level set's band, its mesh and the drops) |
 
-The log's own mean, 1,404.5 ms per step, holds two halts of the solver that fell inside a step: 300 s in a pressure
-solve between steps 4494 and 4514 and 2,162 s in an extrapolation between steps 8267 and 8288 (the times of the
-halting script's log; the step times around them give 301 s and 2,161 s). The numbers above are without them:
-13,787 x 1.4045 s - 2,462 s = 16,902 s, and 607 and 204 ms for the pressure and the extrapolation become 586 and
-48 ms.
+The benchmark of the paper (`nanovdb/nanovdb/examples/ex_benchmark_cuda/`) ran the same flood once more on
+2026-12-03, without frames: 13,788 steps in 16,290 s, the level set at 124.502% of the start at the end, against
+16,555 s and 125.399% here. The paper's table of the examples quotes that run; the movie shows this one.
 
-`tools/check_run.py output/flood 128 288 400 520 640` printed for the paper's run:
+`tools/check_run.py` was not run on this run's frames. For the earlier run of this scene, whose obstacle was signed
+by the heuristic and whose band was dilated three times (13,787 steps, 123.791% at the end; all of its numbers are in
+this file as of commit a999efe5e), `tools/check_run.py output/flood 128 288 400 520 640` printed:
 
 | Time | Band cells | Wet cells | Wet, more than 4 m below the street | Garden east of the park: wet, 3+ cells | Road west, far end | Road west | Road east |
 |---|---|---|---|---|---|---|---|
@@ -162,10 +162,12 @@ halting script's log; the step times around them give 301 s and 2,161 s). The nu
 | 65 s | 33,603,135 | 13,886,849 | 1,783,257 | 88%, 100% | 56%, 100% | 96%, 100% | 98%, 100% |
 | 80 s | 47,356,483 | 19,851,997 | 7,028,392 | 88%, 100% | 56%, 100% | 96%, 100% | 98%, 100% |
 
-The cells more than 4 m below the street are at the flood wall at 36 s (x 544..865 m, z 813..828 m). At 50 s, 94% of
-them are between x = 1400 and 1600 m and z = 800 and 1000 m, down to the tank's floor 21 m below the street; at
-80 s they reach the tank's east end. The volume grows with them. Where the water gets through the ground there was
-not found; the movie's camera does not see the place.
+In that run no cell under the city blocks was wet at 16, 36, 50, 65 and 80 s, and the water on the streets reached
+x 401..1112 m, north to z 559 m, at 16 s and x 0..1333 m, north to z 63 m, at 80 s. The cells more than 4 m below
+the street are at the flood wall at 36 s (x 544..865 m, z 813..828 m). At 50 s, 94% of them are between x = 1400 and
+1600 m and z = 800 and 1000 m, down to the tank's floor 21 m below the street; at 80 s they reach the tank's east
+end. The volume grows with them. Where the water gets through the ground there was not found; the movie's camera does
+not see the place.
 
 ### How closely a reproduction matches
 
@@ -173,18 +175,22 @@ not found; the movie's camera does not see the place.
   distance field has the same values.
 - **The solver is not.** Two runs of the same binary on the same GPU agree to all printed digits for the first reports
   and then drift apart in the last digits: at 0.5 m voxels the volumes of two runs differed by at most 55 of 5.80
-  million cells (0.001%) over 4 seconds, with the same number of steps at every report. Over the full run expect the
-  numbers above to a few digits and the same look, not the same bits.
+  million cells (0.001%) over 4 seconds, with the same number of steps at every report. Over the full run the two
+  runs of the RTX 5090 named above took the same number of steps and ended 0.9 points of volume apart (125.399% and
+  124.502%): expect the numbers above to two digits and the same look, not the same bits.
 - **The renderer** gives the same image up to noise: four frames rendered a second time from the paper run's frame
   files differed from the first images by 0.01 to 0.12 of 255 per channel on average and by at most 15.
 
 ### How this branch's copy was checked
 
-The solver of the paper's run was built from development copies of these files: `eulerian.cu` and the `.cuh` files
-differ from them only in the license lines and in comments. It was built against development copies of the
-`LevelSetTracker` headers, and the signed distance field was made with the MeshToSDF version that preceded this
-branch's, with this branch's `nanovdb/math/Proximity.h`. The full 0.25 m run was not repeated from this branch.
-What was checked, on the laptop GPU:
+The paper's run was made with this branch's solver and scripts, with `BANDGROW=1` in the environment (the solver's
+default since) and `gen_sdf ... ball` (what `run_city.sh` calls since). Its mesh was built by `build_city.py` on
+another machine and copied: the file has the md5 f162259b23ff3a8531cb521fe2a5c782. Before the run, the whole scene
+was converted at 0.25 m with both signing modes: the same 1,083,861,759 active voxels, signs that differ at 273,182
+voxels, all within 0.55 voxel of the mesh, and the same solid for the solver (719,398,904 voxels below 0.6 voxel).
+
+What was checked for the earlier run of this scene (heuristic signing, three dilations), on the laptop GPU; "the
+paper's run" in this list is that run:
 
 - `run_city.sh`'s scene options with `build_city.py` at 0.25 m: `build.txt`, the mesh and the mesh of the walls along
   the bank are identical to those of the paper's run.
@@ -201,12 +207,13 @@ What was checked, on the laptop GPU:
 
 ### Notes
 
-- The RTX 5090's disk could not hold the frames of the paper's run. A script moved them to another machine during
-  the run and halted the solver (SIGSTOP) while less than 15 GB were free: four times, 5,044 s in all. That script is
-  not part of the example; `run_city.sh` needs the disk space given above.
+- The RTX 5090's disk cannot hold the frames of a run. In the paper's run a script turned every frame into its mesh
+  and sent it to the rendering machine while the solver ran; the solver was never halted. That script is not part of
+  the example; `run_city.sh` needs the disk space given above.
 - Earlier runs of the solver on the RTX 5090 stopped with CUDA error 702 ("the launch timed out and was terminated")
   or with exit code 190; the cause was not found. That is why `run_city.sh` writes state files and continues from the
-  newest one. The paper's run finished in a single attempt.
+  newest one. The paper's run finished in a single attempt; the benchmark's first run of the flood ended with error 702
+  25 minutes after its start, and its second went through.
 - The earlier scene of this section (585,000 m^3, three openings) is
   `./run_city.sh <name> 0.25 80 --basin 550 1000 100 --head 10 --gate 655 700 740 810 855 900 --parapet 520 1150 4 --clip 12 --region 150 1500 0 930`;
   its numbers are in this file as of commit aee066d77.
@@ -335,8 +342,8 @@ mesh is the body and keeps its own head; each of the other eight gives its head.
 hydra = body | (model_1 & cutter_1) | (model_2 & cutter_2) | ... | (model_8 & cutter_8)
 ```
 
-`|` is `csgUnion` and `&` is `csgIntersection`; every operand is a narrow-band level set made by `MeshToSDF`: 17
-conversions, eight intersections, eight unions.
+`|` is `csgUnion` and `&` is `csgIntersection`; every operand is a narrow-band level set made by `MeshToSDF` with
+ball certification: 17 conversions, eight intersections, eight unions.
 
 | | |
 |---|---|
@@ -400,28 +407,30 @@ Active voxels printed by `bin/hydra` (band half-width 3 voxels; the extent is th
 
 | Body's longest extent | body | the eight heads together | hydra | triangles of the surface |
 |---|---|---|---|---|
-| 220 voxels | 1,201,117 | 758,362 | 1,760,421 | 856,596 |
-| 1024 voxels | 29,480,970 | 17,874,439 | 42,967,024 | 21,174,084 |
+| 220 voxels | 1,102,414 | 740,621 | 1,646,341 | 842,308 |
+| 1024 voxels | 28,003,996 | 17,627,656 | 41,281,855 | 20,890,716 |
 
 | Body's longest extent | inside, inactive voxels of leaves | inside, slots of lower nodes | inside, slots of upper nodes | surface voxels | of them on a cut |
 |---|---|---|---|---|---|
-| 220 voxels | 871,193 | 923 | 0 | 649,775 | 22 |
-| 1024 voxels | 32,611,628 | 323,945 | 0 | 14,707,876 | 175 |
+| 220 voxels | 893,113 | 1,103 | 0 | 562,076 | 2 |
+| 1024 voxels | 31,439,309 | 329,526 | 0 | 13,892,064 | 138 |
 
-Wall times on an NVIDIA GeForce RTX 5090 (32 GB, driver 595.112.07, CUDA 12.9, idle before the runs). The program
-prints the time of every conversion and of every CSG operation, after one conversion, one intersection, one union
-and one sign propagation that are not timed. Each run was made three times; the sums of the three differed by less
-than 6%, and the table is the second run. The nine models have 23,344,018 triangles, the eight cutters 22,270.
+Wall times on an NVIDIA GeForce RTX 5090 (32 GB, driver 595.112.07, CUDA 12.9), from the run of the paper's
+benchmark (`nanovdb/nanovdb/examples/ex_benchmark_cuda/`). `hydra ... --runs 5` makes the hydra five times with nothing downloaded or written, after once
+that is not timed, each conversion, sign propagation and CSG operation timed by itself; the sums below are the
+medians of the five. An assembly takes 1,147.6 ms in all (1,145.3 to 1,149.7) and at most 1,726 MiB of device
+memory. The nine models have 23,344,018 triangles, the eight cutters 22,270.
 
 | Body's longest extent | MeshToSDF, nine models | MeshToSDF, eight cutters | one intersection | one union | 16 CSG operations | sign propagation, 17 level sets |
 |---|---|---|---|---|---|---|
-| 220 voxels | 1001.6 ms | 20.7 ms | 0.84 to 1.26 ms | 1.32 to 1.43 ms | 19.1 ms | 0.72 ms |
-| 1024 voxels | 1042.1 ms | 28.6 ms | 1.26 to 1.63 ms | 2.45 to 2.95 ms | 33.7 ms | 1.45 ms |
+| 1024 voxels | 1078.4 ms | 36.6 ms | 1.27 to 1.65 ms | 2.41 to 3.15 ms | 31.3 ms | 1.31 ms |
 
-A level set converted from a mesh gets its invert masks by one sign propagation (`PropagateSign`); the last column
-is the sum of these 17. The CSG operations make the masks of their results without one. For comparison, one sign
-propagation on the finished hydra takes 0.08 ms at 220 and 0.34 ms at 1024 voxels; the program measures all of them
-by running `PropagateSign` once more on the level set.
+The two ranges are those of the eight operations in the pass that writes the files. A level set converted from a
+mesh gets its invert masks by one sign propagation (`PropagateSign`); the last column is the sum of these 17. The
+CSG operations make the masks of their results without one. For comparison, one sign propagation on the finished
+hydra takes 0.33 ms; the program measures all of them by running `PropagateSign` once more on the level set. The
+times of the earlier version of this example, whose conversions signed with the heuristic, are in this file as of
+commit a999efe5e (1024 voxels: 1042.1 and 28.6 ms for the conversions, 33.7 ms for the 16 operations).
 
 ### How closely a reproduction matches
 
@@ -433,8 +442,8 @@ by running `PropagateSign` once more on the level set.
 
 ### How this branch's copy was checked
 
-Everything above was run on the laptop from this folder of the branch and from the paper repository's folder. It
-was not run on a second machine.
+Everything above but the wall times was run on the laptop from this folder of the branch and from the paper
+repository's folder; the run at 1024 voxels on the RTX 5090 printed the same counts of voxels.
 
 ## Mean curvature flow
 
@@ -567,28 +576,30 @@ differ.
 | Result | `output/hydra/` of the flow's folder: `sdf.txt`, `run.log` and `band/f_000.band` to `f_360.band`, the 361 frames |
 | Animation | `Supplementary material/video/Applications/hydra_mean_curvature_flow.mp4` of the paper's repository (408 frames, 1920 x 1080, 24 frames per second, 17.0 s), made by `figure factory/MeanCurvatureFlow/make_animation.py` of the paper's repository from this result; the `README.md` there describes it. Its first frame is the last frame of `hydra.mp4`. |
 | Hardware of the flow | NVIDIA GeForce RTX 5090 (32 GB) |
-| Hardware of the pictures | NVIDIA RTX PRO 3000 Blackwell laptop GPU (12 GB) |
-| Simulation | 248,000 steps in 77.7 min (81.3 min with writing the frames) |
+| Hardware of the pictures | NVIDIA RTX A6000 (48 GB) |
+| Simulation | 248,000 steps in 77.9 min (81.5 min with writing the frames) |
 
 ### Input
 
 The surface of the hydra at 1024 voxels (`output/1024/hydra.band` of the hydra's folder, from `./run.sh <meshes>`
-of the section [Hydra](#hydra)), written as an OBJ file by that example's `band_to_mesh`: 10,586,792 vertices,
-21,174,084 triangles, 820 MB. Its coordinates are voxels of the hydra's level set.
+of the section [Hydra](#hydra)), written as an OBJ file by that example's `band_to_mesh`: 10,444,754 vertices,
+20,890,716 triangles, 808 MB. Its coordinates are voxels of the hydra's level set.
 
 ### Requirements
 
 | | Needed | Used |
 |---|---|---|
-| GPU | 10 GB: on the laptop GPU the conversion of the mesh took 8,740 MiB and the flow's first 43 steps 1,032 MiB (memory in use on the device, sampled every 0.2 s, above what was in use before) | flow: GeForce RTX 5090, 32 GB, driver 595.112.07 |
-| Disk | 29 GB: the mesh 0.8 GB, the level set 0.2 GB, the frames 28 GB | |
+| GPU | 10 GB: on the laptop GPU the conversion of the mesh took 8,740 MiB (measured with the earlier conversion, signed by the heuristic) and the flow's first 43 steps 1,032 MiB (memory in use on the device, sampled every 0.2 s, above what was in use before) | flow: GeForce RTX 5090, 32 GB, driver 595.112.07 |
+| Disk | 31 GB: the mesh 0.8 GB, the level set 0.2 GB, the frames 30 GB | |
 | CUDA toolkit | 12.0 or newer | 12.9 on the RTX 5090, 12.0 on the laptop |
 | CCCL | a checkout of https://github.com/NVIDIA/cccl, if the toolkit's Thrust has no `<cuda/std/...>` headers | on the RTX 5090: a checkout whose version was not recorded |
 | OpenVDB | an installation, for `band_to_mesh` (the input) and `mesh_band` (the pictures) | 13.0.1, on the laptop |
 | Animation | the hydra's animation made first, and what the paper repository's `figure factory/MeanCurvatureFlow/README.md` lists | |
 
-On the RTX 5090 the memory in use on the device, sampled once a second over the conversion and the flow, peaked at
-6,559 MiB (323 MiB were in use before); a sample a second can miss the conversion's peak.
+On the RTX 5090 the flow's steps held at most 847 MiB of the device's memory pool (the benchmark's run of the same
+flow). In the earlier run, whose conversion signed with the heuristic, the memory in use on the device, sampled once
+a second over the conversion and the flow, peaked at 6,559 MiB (323 MiB were in use before); a sample a second can
+miss the conversion's peak.
 
 ### Steps
 
@@ -598,7 +609,7 @@ bin/band_to_mesh output/1024/hydra.band output/1024/hydra.obj
 
 # in nanovdb/nanovdb/examples/ex_mean_curvature_flow_cuda/, after its build.sh
 mkdir -p output/hydra/band
-bin/mesh_to_sdf_file ../ex_csg_nanovdb_cuda/hydra/output/1024/hydra.obj 1024 5 output/hydra/level_set.sdf > output/hydra/sdf.txt
+bin/mesh_to_sdf_file ../ex_csg_nanovdb_cuda/hydra/output/1024/hydra.obj 1024 5 output/hydra/level_set.sdf ball > output/hydra/sdf.txt
 bin/mean_curvature_flow output/hydra/level_set.sdf output/hydra/band 248000 360 1 3 > output/hydra/run.log
 ```
 
@@ -607,7 +618,8 @@ been made there:
 
 ```
 <python with ovrtx> make_animation.py --code <this repository> --run <the flow's output/hydra> \
-    --gpu "NVIDIA GeForce RTX 5090" --timing-log ../CSG/hydra/timing_rtx5090/log_1024_2.txt
+    --gpu "NVIDIA GeForce RTX 5090" --timing-log ../CSG/hydra/timing_rtx5090/log_1024_benchmark.txt \
+    --benchmark-log <this repository>/nanovdb/nanovdb/examples/ex_benchmark_cuda/results/2026-12-03_rtx5090.log
 ```
 
 It turns every frame into triangles with this example's `bin/mesh_band`, renders 361 pictures with the scene of
@@ -618,7 +630,7 @@ the machine that ran the flow to the one that renders.
 
 | | |
 |---|---|
-| Level set (`mesh_to_sdf_file`) | 1024 voxels along the mesh's longest side (voxel size 1.20395 in the mesh's units), band of 5 voxels on either side |
+| Level set (`mesh_to_sdf_file`) | 1024 voxels along the mesh's longest side (voxel size 1.20399 in the mesh's units), band of 5 voxels on either side, ball certification |
 | Flow (`mean_curvature_flow`) | volume-preserving, 248,000 steps, time step `dx^2 / 3` |
 | Frames | 361; frame k after `round(248000 (k / 360)^3)` steps, so frames 0 to 4 are at step 0 |
 | Number of steps | from a run at 256 voxels (60,000 steps, same schedule): the area was within 0.4% of the area of the sphere of the same volume after 14,070 steps; times 16 for the same time at 1024 voxels, plus 10%, rounded up to a thousand |
@@ -628,46 +640,52 @@ the machine that ran the flow to the one that renders.
 
 ### Numbers
 
-`output/hydra/sdf.txt`: 46,026,996 active voxels, 22,617,630 of them negative.
+`output/hydra/sdf.txt`: 45,809,720 active voxels, 22,964,057 of them negative.
 
 From `output/hydra/run.log` on the RTX 5090 (area and volume in voxels, from the band alone; the average curvature
 in 1 / voxel; the time per step since the frame before):
 
 | Frame | Step | Active voxels | Area | Volume against the start | Average curvature | Time per step |
 |---|---|---|---|---|---|---|
-| 0 | 0 | 46,026,996 | 4,688,917.6 | | | |
-| 60 | 1,148 | 32,808,745 | 3,275,203.9 | +0.122% | 0.005749 | 40.4 ms |
-| 120 | 9,185 | 22,664,283 | 2,261,861.5 | +0.117% | 0.004552 | 28.9 ms |
-| 180 | 31,000 | 16,575,583 | 1,654,403.2 | +0.110% | 0.003575 | 22.2 ms |
-| 240 | 73,481 | 12,888,355 | 1,286,508.9 | +0.105% | 0.003183 | 17.7 ms |
-| 300 | 143,519 | 12,380,063 | 1,235,556.8 | +0.100% | 0.003208 | 17.2 ms |
-| 360 | 248,000 | 12,241,518 | 1,221,639.0 | +0.094% | 0.003211 | 16.9 ms |
+| 0 | 0 | 45,809,720 | 4,554,661.9 | | | |
+| 60 | 1,148 | 32,838,020 | 3,278,139.4 | +0.181% | 0.005739 | 40.2 ms |
+| 120 | 9,185 | 22,700,937 | 2,265,534.3 | +0.175% | 0.004547 | 29.0 ms |
+| 180 | 31,000 | 16,608,475 | 1,657,675.9 | +0.169% | 0.003570 | 22.2 ms |
+| 240 | 73,481 | 12,909,666 | 1,288,654.6 | +0.163% | 0.003180 | 18.0 ms |
+| 300 | 143,519 | 12,402,131 | 1,237,769.4 | +0.158% | 0.003205 | 17.2 ms |
+| 360 | 248,000 | 12,264,447 | 1,223,874.4 | +0.153% | 0.003208 | 17.0 ms |
 
-The starting volume is 126,320,309.5 voxels. The measured volume is +0.094% after the first step, at most +0.123%
-(step 105) and +0.094% at the end. The sphere of the last frame's volume has radius 311.36 voxels, area
-1,218,259 and curvature 0.003212; the last frame's area is 0.28% above it. In the pictures the surface stays in
+The starting volume is 126,593,429.3 voxels. The measured volume is +0.121% after the first step, at most +0.181%
+(frame 39, step 315) and +0.153% at the end. The sphere of the last frame's volume has radius 311.65 voxels, area
+1,220,492 and curvature 0.003209; the last frame's area is 0.28% above it. In the pictures the surface stays in
 one piece.
 
-The times per step, each multiplied by the steps of its stretch, add up to 4,663 s (77.7 min, 18.8 ms per step on
-average); the first step took 59 ms. The program ran for 81.3 min.
+The times per step, each multiplied by the steps of its stretch, add up to 4,676 s (77.9 min, 18.9 ms per step on
+average); the first step took 59 ms. The program ran for 81.5 min. The benchmark of the paper
+(`nanovdb/nanovdb/examples/ex_benchmark_cuda/`) ran the same flow twice more with only the first and the last frame
+written: 4,676.6 s for the steps (18.857 ms per step), and with the device waited for after every part of a step
+4.106 ms for the curvature update, 0.137 ms for the tracker's construction with its sign propagation and 14.560 ms
+for `track()`.
 
 ### How closely a reproduction matches
 
-- **The level set and the start of the flow are the same byte for byte on two GPUs.** From this branch on the
-  laptop GPU: `hydra.obj`, the level set at 1024 voxels and the frame after 43 steps equal the files of the RTX 5090's
-  run; so do the level set at 256 voxels and the frame after 278 steps of the run at 256 voxels. Whether a whole
-  run is the same was not checked.
+- **The level set and the start of the flow were the same byte for byte on two GPUs** for the earlier version of
+  this run, whose conversion signed with the heuristic: from this branch on the laptop GPU, `hydra.obj`, the level set
+  at 1024 voxels and the frame after 43 steps equalled the files of the RTX 5090's run; so did the level set at 256
+  voxels and the frame after 278 steps of the run at 256 voxels. For the paper's run the laptop GPU gave the same
+  counts as the RTX 5090 (45,809,720 active voxels in the level set, 22,964,057 of them negative; 44,554,642 active
+  voxels after two steps); the files were not compared. Whether a whole run is the same was not checked.
 - **The times are not deterministic.**
 - **The pictures are path traced** and differ in noise from run to run; the paper repository's `README.md` gives
   the differences that were measured.
 
 ### How this branch's copy was checked
 
-The RTX 5090's run was made with a copy of this branch's sources (the same headers, `MeanCurvature.cuh`,
-`mesh_to_sdf_file.cu` and `build.sh`) in which `mean_curvature_flow.cu` also saved its state every five minutes,
-so that a run that had stopped could go on. That code is not in this branch; the run was not interrupted.
-
-From this branch, on the laptop:
+The paper's run was made on the RTX 5090 with this branch's sources as they are in the commit that adds the
+benchmark's log; a script sent every frame to the rendering machine while the program ran. The checks below were
+made from this branch on the laptop for the earlier version of this run (heuristic conversion, 46,026,996 active
+voxels at the start; its numbers are in this file as of commit a999efe5e), and "the RTX 5090's run" in them is
+that run:
 
 - `build.sh` builds the four programs.
 - `band_to_mesh` on the hydra's `output/1024/hydra.band`: the OBJ file is identical to the one the run started from.
@@ -767,7 +785,7 @@ The conversion on the RTX 5090, one run:
 | Connected components of the band | 91 |
 | Interior voxels of the band | 723,890,059; 202,914,956 of them on the surface |
 | Rasterizing / partitioning / signing / nesting rule | 5028.6 ms / 194.4 ms / 1172.4 ms / 10.8 ms |
-| `MeshToSDF`, whole call | 6423.9 ms, including the first-call start-up of the device code |
+| `MeshToSDF`, whole call | 6423.9 ms, including the first-call start-up of the device code. The paper's benchmark converted the same scene three times after a call that is not timed: 6,456 ms with `PropagateSign` (6,452 to 6,498), 6,449 ms for `MeshToSDF` alone |
 | Peak of the CUDA memory pool | 30,524.6 MiB, of which the input mesh 1,792.6 MiB |
 
 At 2176 and at 2304 voxels per unit the conversion ran out of memory on this GPU; the example's `README.md` has the
@@ -811,3 +829,30 @@ paper run's files are of an earlier format, without the bytes that say where a s
 printed the index bounding box above; when the paper's run was made, the converter did not print it. Its times:
 5033.0 / 195.7 / 1191.2 / 10.8 ms for the four stages, 6448.4 ms for the whole call. `run.sh` itself was not run on
 the RTX 5090.
+
+## Benchmark
+
+The numbers of the paper's evaluation and of its table of the examples: the examples above run again without
+writing files, and each operator against the OpenVDB function that does the same work, on one machine (NVIDIA
+GeForce RTX 5090; Intel Core Ultra 9 285K, 24 threads; OpenVDB 14.0.0).
+
+| | |
+|---|---|
+| Code | `nanovdb/nanovdb/examples/ex_benchmark_cuda/` |
+| Plan, rules of the comparison, what the runs showed | `BENCHMARK_DESIGN.md` there |
+| Result | `BENCHMARK.md` there (tables and plots), written by `scripts/report.py` from the raw log `results/2026-12-03_rtx5090.log` |
+| Inputs | the hydra's surface at 220 voxels as an OBJ file of 856,596 triangles (in the folder of the section [Hydra](#hydra): `bin/hydra output/plan/scene.txt 220 <folder> --heuristic`, then `bin/band_to_mesh <folder>/hydra.band hydra.obj`; the mesh of the paper's run was made before ball certification became that example's default, which gives 842,308 triangles), the soup of the [Mesh pile](#mesh-pile) (`scene/soup.bin`), the hydra's plan (`output/plan/scene.txt`) and the city's folder with `scene.obj` and `build.txt` (`output/flood/` of the [City flood scene](#city-flood-scene)) |
+
+```
+# in nanovdb/nanovdb/examples/ex_benchmark_cuda/
+CCCL=<cccl checkout> OPENVDB_ROOT=<OpenVDB installation> scripts/build.sh
+CCCL=<cccl checkout> OPENVDB_ROOT=<OpenVDB installation> scripts/build_examples.sh
+scripts/run.py --hydra <hydra.obj> --pile <soup.bin> --hydra-scene <scene.txt> --city-scene <the city's folder> \
+    --work <a folder with 45 GB free> --out results/<date>_<gpu>.log
+scripts/report.py results/<date>_<gpu>.log
+```
+
+On the paper's machine the parts before the city flood took 3 h 51 min, and the city flood with the level-set
+tracking after it 4 h 56 min. The header of the raw log has the
+command of the paper's run, the machine and the compilers; `BENCHMARK_DESIGN.md`, section 12, says how the log was
+put together from two runs and what a repetition can and cannot be expected to give.

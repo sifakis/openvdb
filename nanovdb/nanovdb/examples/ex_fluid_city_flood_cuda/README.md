@@ -13,8 +13,8 @@ The top-level `Reproduce.md` lists the exact commands, settings, measured number
 |---|---|
 | `tools/cuda/LevelSetTracker.cuh` (`track()`) | Every step the band of the water's level set is dilated, renormalized and pruned. |
 | `tools/cuda/PropagateSign.cuh` | The tracker's constructor runs it, so the grid knows which side of the water every voxel is on, inside and outside the band. `FillInterior.cuh` builds the grid of the pressure solve (the whole interior of the water) from the band and these masks. The obstacle's inside beyond its band is read the same way. |
-| `tools/cuda/MeshToSDF.cuh` | The obstacle: `gen_sdf.cu` turns the scene's mesh (156,791 triangles, among them ground faces 2 m wide and hundreds of meters long) into a signed distance field of 1.08 billion voxels once, before the run. |
-| Sparsity | The tank is the whole city, 7644 x 580 x 7056 cells of 0.25 m (31.3 billion). The water occupies 47 million of them at the start, and the grid the solver works on grows from 58 to 138 million voxels (0.19% to 0.44% of the tank). |
+| `tools/cuda/MeshToSDF.cuh` | The obstacle: `gen_sdf.cu` turns the scene's mesh (331,815 triangles) into a signed distance field of 1.08 billion voxels once, before the run, with ball certification (`BarrierSigning::Ball`). |
+| Sparsity | The tank is the whole city, 7644 x 580 x 7056 cells of 0.25 m (31.3 billion). The water occupies 47 million of them at the start, and the grid the solver works on grows from 58 to 139 million voxels (0.19% to 0.44% of the tank). |
 
 ## The scene
 
@@ -70,7 +70,7 @@ earlier run stay in `out/`.
 | `pressure.cuh`, `pressure2.cuh`, `mg.cuh`, `fast.cuh` | Pressure projection: free surface placed by the level set (ghost fluid), multigrid-preconditioned CG on the fluid cells, velocity extrapolation. `fast.cuh` (`PIPE=2`) is the version the run uses. |
 | `pls.cuh` | Marker particles that correct the level set (particle level set). |
 | `spray.cuh` | The water the level set cannot hold, carried as drops that fall back into the water. |
-| `gen_sdf.cu` | Mesh -> obstacle file (MeshToSDF). |
+| `gen_sdf.cu` | Mesh -> obstacle file (MeshToSDF); its last argument names the signing, `heuristic` (default) or `ball`. |
 | `mesh_band.cpp` | One frame of the solver -> triangles of the water surface (OpenVDB `volumeToMesh`), for rendering. |
 | `build.sh` | Builds the three programs into `bin/`. |
 | `get_assets.sh`, `tools/export_city.py`, `tools/inspect_usd.py` | Downloads the city pack; USD -> triangles in the tank's frame. |
@@ -85,21 +85,26 @@ derived from); those files are used as they are. The example is **not registered
 
 ## What to know about this scene
 
-- **The ground needs the cancellation-free closest point on a triangle** (`nanovdb/math/Proximity.h` of this branch).
-  The ground block's faces are 2 m wide and hundreds of meters long. With the former float evaluation the distance of
-  the voxels next to such a face came out up to 1.1 voxel too large, the closed block got no inside, and the water fell
-  into the ground.
+- **The ground needs the cancellation-free closest point on a triangle** (`nanovdb/math/Proximity.h` of this branch)
+  **and faces that are not too long.** Between two of its stations a ground block is 2 m wide and can be hundreds of
+  meters long. With the former float evaluation the distance of the voxels next to a face that long came out up to
+  1.1 voxel too large, the closed block got no inside, and the water fell into the ground. With the cancellation-free
+  evaluation the distance is still too large by several thousandths of a voxel there: more than the 0.001 voxel that
+  ball certification tolerates, which then signs the inside of the block as outside. So `build_city.py` cuts the
+  blocks' faces into pieces of at most 16 m.
 - **The solver is not deterministic.** Two runs of the same binary on the same GPU give reports that agree to all
   printed digits for the first steps and then drift apart in the last digits (0.003% of the volume after 5 seconds at
-  0.5 m voxels). A reproduction matches the paper's run in its numbers and its look, not bit for bit.
+  0.5 m voxels). Two full runs at 0.25 m took the same number of steps and ended 0.9 points of volume apart. A
+  reproduction matches the paper's run in its numbers and its look, not bit for bit.
 - **The volume control stays off.** It would put the water lost in thin sheets back as a uniform divergence over all
   of the water, which here is mostly the basin. Without it the drops carry what the level set cannot hold.
-- **The volume is not conserved.** In the paper's run the total (level set + drops) is between 99.999% and 102.75%
-  of the start for the first 48 seconds, with the peak at 27 seconds; the cause of that gain was not found. From
-  about 50 seconds it grows steadily, to 123.8% at 80 seconds. The growth goes with water far below the street: at
-  50 seconds almost all of it is between x = 1400 and 1600 m near the bank, on the tank's floor 21 m down, and from
-  there it spreads east. Where it gets through the ground was not found. The movie's camera does not see that
-  place. `tools/check_run.py` counts this water.
+- **The volume is not conserved.** In the paper's run the total (level set + drops) is between 99.999% and 102.95%
+  of the start for the first 48 seconds, with the peak at 30 seconds; the cause of that gain was not found. From
+  about 50 seconds it grows steadily, to 125.4% at 80 seconds. In the earlier run of this scene (heuristic signing,
+  123.8% at 80 seconds) the growth went with water far below the street: at 50 seconds almost all of it was between
+  x = 1400 and 1600 m near the bank, on the tank's floor 21 m down, and from there it spread east. Where it got
+  through the ground was not found. The movie's camera does not see that place. `tools/check_run.py` counts this
+  water; it was not run on the paper's run.
 - **Splashes above the cut.** The buildings are cut 16 m above the street. In the first seconds the water's
   splashes reach 28 m; above the cut they meet no building.
 - **Thin water.** A level set cannot hold water thinner than about two cells. Where the flood ends in a film, the

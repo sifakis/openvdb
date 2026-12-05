@@ -37,9 +37,11 @@
 #include <nanovdb/tools/cuda/TopologyBuilder.cuh>
 #include <nanovdb/util/cuda/DeviceGridTraits.cuh>
 #include <nanovdb/util/cuda/Morphology.cuh> // for PruneInternalNodesFunctor
+#include <nanovdb/util/cuda/Timer.h>
 #include <nanovdb/util/cuda/Util.h> // for operatorKernel
 
 #include <cstddef>   // std::byte
+#include <optional>  // std::optional
 #include <stdexcept> // std::runtime_error
 #include <utility>   // std::move
 
@@ -497,11 +499,13 @@ typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 combine(Operation operation,
         const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
         const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
-        cudaStream_t stream, ResourceT& resource, bool pruneCancelledLeaves = false)
+        cudaStream_t stream, ResourceT& resource, bool pruneCancelledLeaves = false, int verbose = 0)
 {
     using GridT    = NanoGrid<BuildT>;
     using StateT   = typename LevelSetTracker<BuildT, ValueT, ResourceT>::State;
     using OperandT = Operand<BuildT, ValueT>;
+    std::optional<util::cuda::Timer> timer; // with verbose = 1: the time of every stage, the stream waited for after each
+    if (verbose == 1) timer.emplace(stream);
     using TraitsT  = util::cuda::DeviceGridTraits<BuildT>;
     const nanovdb::cuda::ResourceRef<ResourceT> ref(resource);
     static constexpr unsigned int threadsPerBlock = 128;
@@ -541,6 +545,7 @@ combine(Operation operation,
     const uint32_t leafCount2 = TraitsT::getTreeData(input2.grid, stream).mNodeCount[0];
 
     // 1. The active voxels of each input that stay active in the result.
+    if (timer) timer->start("\nSelecting the retained voxels");
     BufferT<nanovdb::Mask<3>, ResourceT> retainMasks1(stream, ref, leafCount1, nanovdb::cuda::noInit);
     BufferT<nanovdb::Mask<3>, ResourceT> retainMasks2(stream, ref, leafCount2, nanovdb::cuda::noInit);
     using RetainOp = RetainMaskFunctor<BuildT, ValueT>;
@@ -555,14 +560,19 @@ combine(Operation operation,
         cudaCheckError();
     }
 
+    if (timer) timer->stop();
+
     // 2. The topology of the result.
+    if (timer) timer->start("Building the topology");
     auto resultHandle = mergePrunedGrids<BuildT, ResourceT>(input1.grid, retainMasks1.data(),
                                                            input2.grid, retainMasks2.data(), stream, resource);
     const GridT* resultGrid = resultHandle.template deviceGrid<BuildT>();
     const auto treeData = TraitsT::getTreeData(resultGrid, stream);
     const uint32_t leafCount = treeData.mNodeCount[0], lowerCount = treeData.mNodeCount[1], upperCount = treeData.mNodeCount[2];
+    if (timer) timer->stop();
 
     // 3. The values of its active voxels; slot 0 holds the background.
+    if (timer) timer->start("Computing the values");
     BufferT<ValueT, ResourceT> resultPhi(stream, ref, treeData.mVoxelCount + 1, nanovdb::cuda::noInit);
     cudaCheck(cudaMemcpyAsync(resultPhi.data(), &resultBackground, sizeof(ValueT), cudaMemcpyHostToDevice, stream));
     if (leafCount) {
@@ -572,7 +582,10 @@ combine(Operation operation,
         cudaCheckError();
     }
 
+    if (timer) timer->stop();
+
     // 4. The invert masks of the result, level by level.
+    if (timer) timer->start("Combining the invert masks");
     BufferT<nanovdb::Mask<3>, ResourceT> leafMasks(stream, ref, leafCount, nanovdb::cuda::noInit);
     BufferT<nanovdb::Mask<4>, ResourceT> lowerMasks(stream, ref, lowerCount, nanovdb::cuda::noInit);
     BufferT<nanovdb::Mask<5>, ResourceT> upperMasks(stream, ref, upperCount, nanovdb::cuda::noInit);
@@ -588,6 +601,7 @@ combine(Operation operation,
         cudaCheckError();
     }
     cudaCheck(cudaStreamSynchronize(stream));
+    if (timer) timer->stop();
 
     // todo: the root origins of the result (section 8.3 of CSG-design.md); empty here.
     return StateT{std::move(resultHandle), std::move(resultPhi), std::move(leafMasks), std::move(lowerMasks),
@@ -605,11 +619,13 @@ typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 combineByPropagateSign(Operation operation,
                        const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
                        const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
-                       ValueT background, cudaStream_t stream, ResourceT& resource)
+                       ValueT background, cudaStream_t stream, ResourceT& resource, int verbose = 0)
 {
     using GridT   = NanoGrid<BuildT>;
     using StateT  = typename LevelSetTracker<BuildT, ValueT, ResourceT>::State;
     using ViewT   = LevelSetView<BuildT, ValueT>;
+    std::optional<util::cuda::Timer> timer; // with verbose = 1: the time of every stage, the stream waited for after each
+    if (verbose == 1) timer.emplace(stream);
     using TraitsT = util::cuda::DeviceGridTraits<BuildT>;
     const nanovdb::cuda::ResourceRef<ResourceT> ref(resource);
 
@@ -620,26 +636,35 @@ combineByPropagateSign(Operation operation,
     const ViewT input1 = view(levelSet1), input2 = view(levelSet2);
 
     // 1. The voxels active in either input.
+    if (timer) timer->start("\nMerging the bands");
     MergeGrids<BuildT, ResourceT> merger(input1.grid, input2.grid, stream, resource);
     auto mergedHandle = merger.build();
     const GridT* mergedGrid = mergedHandle.template deviceGrid<BuildT>();
     const uint32_t mergedLeafCount = TraitsT::getTreeData(mergedGrid, stream).mNodeCount[0];
     if (!mergedLeafCount) throw std::runtime_error("nanovdb::tools::cuda::csg: both level sets are empty");
 
+    if (timer) timer->stop();
+
     // 2. Of those, the voxels that stay active in the result.
+    if (timer) timer->start("Selecting the retained voxels");
     BufferT<nanovdb::Mask<3>, ResourceT> retainMasks(stream, ref, mergedLeafCount, nanovdb::cuda::noInit);
     using RetainOp = PointQueryRetainMaskFunctor<BuildT, ValueT>;
     util::cuda::operatorKernel<RetainOp><<<mergedLeafCount, RetainOp::MaxThreadsPerBlock, 0, stream>>>(
         mergedGrid, operation, input1, input2, retainMasks.data());
     cudaCheckError();
 
+    if (timer) timer->stop();
+
     // 3. The topology of the result.
+    if (timer) timer->start("Building the topology");
     PruneGrid<BuildT, ResourceT> pruner(mergedGrid, retainMasks.data(), stream, resource);
     auto resultHandle = pruner.build();
     const GridT* resultGrid = resultHandle.template deviceGrid<BuildT>();
     const auto treeData = TraitsT::getTreeData(resultGrid, stream);
+    if (timer) timer->stop();
 
     // 4. The values of its active voxels; slot 0 holds the background.
+    if (timer) timer->start("Computing the values");
     BufferT<ValueT, ResourceT> resultPhi(stream, ref, treeData.mVoxelCount + 1, nanovdb::cuda::noInit);
     cudaCheck(cudaMemcpyAsync(resultPhi.data(), &background, sizeof(ValueT), cudaMemcpyHostToDevice, stream));
     if (treeData.mNodeCount[0]) {
@@ -649,12 +674,16 @@ combineByPropagateSign(Operation operation,
         cudaCheckError();
     }
 
+    if (timer) timer->stop();
+
     // 5. The invert masks of the result.
+    if (timer) timer->start("Propagating the sign");
     BufferT<nanovdb::Mask<3>, ResourceT> leafMasks(stream, ref, treeData.mNodeCount[0], nanovdb::cuda::noInit);
     BufferT<nanovdb::Mask<4>, ResourceT> lowerMasks(stream, ref, treeData.mNodeCount[1], nanovdb::cuda::noInit);
     BufferT<nanovdb::Mask<5>, ResourceT> upperMasks(stream, ref, treeData.mNodeCount[2], nanovdb::cuda::noInit);
     PropagateSign<BuildT, ValueT, ResourceT> propagator(resultGrid, resultPhi.data(), stream, resource);
     auto rootOrigins = propagator.propagate(leafMasks.data(), lowerMasks.data(), upperMasks.data()).first;
+    if (timer) timer->stop();
 
     return StateT{std::move(resultHandle), std::move(resultPhi), std::move(leafMasks), std::move(lowerMasks),
                   std::move(upperMasks), std::move(rootOrigins)};
@@ -686,45 +715,49 @@ combineByPropagateSign(Operation operation,
 ///        sidecars).
 /// @param stream Stream all work is ordered on.
 /// @param resource Allocation resource; must outlive the result.
+/// @param verbose 0 = quiet; 1 = the time of every stage is printed to std::cerr, the stream waited for after each.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 csgUnionPropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
                       const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
                       ValueT background,
                       cudaStream_t stream = 0,
-                      ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+                      ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>(),
+                      int verbose = 0)
 {
     return csg::detail::combineByPropagateSign<BuildT, ValueT, ResourceT>(csg::detail::Operation::Union, levelSet1, levelSet2, background,
-                                                                        stream, resource);
+                                                                        stream, resource, verbose);
 }// csgUnionPropagateSign
 
 /// @brief Intersection of two level sets: the maximum of the two at every point of space.
-/// @param levelSet1, levelSet2, background, stream, resource As for csgUnionPropagateSign.
+/// @param levelSet1, levelSet2, background, stream, resource, verbose As for csgUnionPropagateSign.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 csgIntersectionPropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
                              const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
                              ValueT background,
                              cudaStream_t stream = 0,
-                             ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+                             ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>(),
+                             int verbose = 0)
 {
     return csg::detail::combineByPropagateSign<BuildT, ValueT, ResourceT>(csg::detail::Operation::Intersection, levelSet1, levelSet2,
-                                                                        background, stream, resource);
+                                                                        background, stream, resource, verbose);
 }// csgIntersectionPropagateSign
 
 /// @brief Difference of two level sets, @a levelSet1 minus @a levelSet2: the maximum of the first and the negation
 ///        of the second at every point of space.
-/// @param levelSet1, levelSet2, background, stream, resource As for csgUnionPropagateSign.
+/// @param levelSet1, levelSet2, background, stream, resource, verbose As for csgUnionPropagateSign.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 csgDifferencePropagateSign(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
                            const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
                            ValueT background,
                            cudaStream_t stream = 0,
-                           ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+                           ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>(),
+                           int verbose = 0)
 {
     return csg::detail::combineByPropagateSign<BuildT, ValueT, ResourceT>(csg::detail::Operation::Difference, levelSet1, levelSet2,
-                                                                        background, stream, resource);
+                                                                        background, stream, resource, verbose);
 }// csgDifferencePropagateSign
 
 //-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -835,26 +868,29 @@ csgUnionLeafResolved(const NanoGrid<BuildT>* grid1, const ValueT* phi1, const Na
 /// @param levelSet1, levelSet2 The inputs.
 /// @param stream Stream all work is ordered on.
 /// @param resource Allocation resource; must outlive the result.
+/// @param verbose 0 = quiet; 1 = the time of every stage is printed to std::cerr, the stream waited for after each.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 csgUnion(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
          const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
          cudaStream_t stream = 0,
-         ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+         ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>(),
+         int verbose = 0)
 {
-    return csg::detail::combine<BuildT, ValueT, ResourceT>(csg::detail::Operation::Union, levelSet1, levelSet2, stream, resource);
+    return csg::detail::combine<BuildT, ValueT, ResourceT>(csg::detail::Operation::Union, levelSet1, levelSet2, stream, resource, false, verbose);
 }// csgUnion
 
 /// @brief Intersection of two level sets: the maximum of the two at every point of space.
-/// @param levelSet1, levelSet2, stream, resource As for csgUnion.
+/// @param levelSet1, levelSet2, stream, resource, verbose As for csgUnion.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 csgIntersection(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
                 const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
                 cudaStream_t stream = 0,
-                ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>())
+                ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>(),
+                int verbose = 0)
 {
-    return csg::detail::combine<BuildT, ValueT, ResourceT>(csg::detail::Operation::Intersection, levelSet1, levelSet2, stream, resource);
+    return csg::detail::combine<BuildT, ValueT, ResourceT>(csg::detail::Operation::Intersection, levelSet1, levelSet2, stream, resource, false, verbose);
 }// csgIntersection
 
 /// @brief Difference of two level sets, @a levelSet1 minus @a levelSet2: the maximum of the first and the negation
@@ -865,16 +901,18 @@ csgIntersection(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 ///        outside. Without it, where the surfaces of the two inputs coincide the result keeps their band with the
 ///        values |f|: active voxels near zero with no surface between them. The counterpart of pruneCancelledTiles
 ///        of openvdb::tools::csgDifference, and off by default as it is there.
+/// @param verbose As for csgUnion.
 template<typename BuildT, typename ValueT, typename ResourceT = nanovdb::cuda::DeviceResource>
 typename LevelSetTracker<BuildT, ValueT, ResourceT>::State
 csgDifference(const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet1,
               const typename LevelSetTracker<BuildT, ValueT, ResourceT>::State& levelSet2,
               cudaStream_t stream = 0,
               ResourceT& resource = nanovdb::cuda::default_resource<ResourceT>(),
-              bool pruneCancelledLeaves = false)
+              bool pruneCancelledLeaves = false,
+              int verbose = 0)
 {
     return csg::detail::combine<BuildT, ValueT, ResourceT>(csg::detail::Operation::Difference, levelSet1, levelSet2, stream, resource,
-                                                         pruneCancelledLeaves);
+                                                         pruneCancelledLeaves, verbose);
 }// csgDifference
 
 /// @brief Complement of a level set, in place: every sidecar value is negated, the background in slot 0 included.

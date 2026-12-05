@@ -1,4 +1,5 @@
 bin
 build
 results/examples_work
+results/plots/*.pdf
 __pycache__

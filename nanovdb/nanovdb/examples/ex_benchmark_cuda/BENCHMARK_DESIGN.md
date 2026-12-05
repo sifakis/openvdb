@@ -456,7 +456,7 @@ Not part of the first draft of the evaluation (2026-11-30):
 | `scripts/build_examples.sh` | builds the programs of the examples of section 4, each into the `bin/` of its own folder |
 | `scripts/run.py` | runs every case in its own process under the conditions of section 3 and writes the raw log |
 | `scripts/report.py` | writes `BENCHMARK.md` and the plots from a raw log |
-| `results/` | the raw log of the paper's run, named by date and GPU, and the plots (`results/plots/`); `results/examples_work/` is where `run.py` lets the examples write (not versioned) |
+| `results/` | the raw log of the paper's run, named by date and GPU, and the plots as PNG files (`results/plots/`; the PDF copies that `report.py` writes next to them are not versioned); `results/examples_work/` is where `run.py` lets the examples write (not versioned) |
 
 ## 9. Changes outside this folder (approved 2026-11-30 to 2026-12-02)
 

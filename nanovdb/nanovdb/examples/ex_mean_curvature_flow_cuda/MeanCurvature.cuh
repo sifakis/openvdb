@@ -49,8 +49,7 @@ namespace curvature {
 namespace detail {
 
 /// @brief One thread per voxel of a leaf: writes motion = H |grad phi| and gradient = |grad phi| of every active
-///        voxel, both of phi / dx, so that they are in voxels and the test for a vanishing gradient means the same
-///        for every voxel size. MoveVoxelFunctor turns the two into the new phi.
+///        voxel, both of phi / dx, so that they are in voxels. MoveVoxelFunctor turns the two into the new phi.
 /// @details The 19 taps and the differences are those of math::CurvatureStencil::meanCurvatureNormGrad(). A tap
 ///          outside the band takes the background or its negation, as told by the invert masks of PropagateSign.
 template<typename BuildT, typename ValueT>
@@ -97,7 +96,9 @@ struct CurvatureMotionFunctor
         const ValueT Dx = ValueT(0.5) * (v[2] - v[1]), Dy = ValueT(0.5) * (v[4] - v[3]), Dz = ValueT(0.5) * (v[6] - v[5]);
         const ValueT Dx2 = Dx * Dx, Dy2 = Dy * Dy, Dz2 = Dz * Dz, normGrad2 = Dx2 + Dy2 + Dz2;
         ValueT curvatureNormGrad = 0;
-        if (normGrad2 > nanovdb::math::Tolerance<ValueT>::value()) {
+        // A voxel with a vanishing gradient does not move. The test is that of math::CurvatureStencil, which compares
+        // the squared differences of phi itself, in double, with Tolerance<double>; here they are those of phi / dx.
+        if (normGrad2 > ValueT(nanovdb::math::Tolerance<double>::value()) * invDx * invDx) {
             const ValueT Dxx = v[2] - 2 * v[0] + v[1], Dyy = v[4] - 2 * v[0] + v[3], Dzz = v[6] - 2 * v[0] + v[5];
             const ValueT Dxy = ValueT(0.25) * (v[10] - v[8] + v[7] - v[9]);
             const ValueT Dxz = ValueT(0.25) * (v[14] - v[12] + v[11] - v[13]);
